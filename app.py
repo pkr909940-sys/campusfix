@@ -2,7 +2,7 @@ import os, sqlite3, secrets, csv, io, smtplib
 from datetime import datetime
 from functools import wraps
 from email.message import EmailMessage
-from flask import Flask, request, redirect, url_for, session, flash, render_template_string, send_from_directory, Response
+from flask import Flask, request, redirect, url_for, session, flash, render_template, render_template_string, send_from_directory, Response
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 
