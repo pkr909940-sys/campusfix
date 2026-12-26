@@ -144,11 +144,22 @@ def register():
 @app.route("/login", methods=["GET","POST"])
 def login():
     if request.method=="POST":
-        with db() as con: user=con.execute("SELECT * FROM users WHERE username=?",(request.form.get("username",""),)).fetchone()
-        if user and check_password_hash(user["password"],request.form.get("password","")):
+        username=request.form.get("username","").strip()
+        password=request.form.get("password","")
+        with db() as con:
+            user=con.execute("SELECT * FROM users WHERE username=?",(username,)).fetchone()
+            valid = bool(user and check_password_hash(user["password"], password))
+            # Keep the admin login aligned with the current Render environment password.
+            env_admin_password=os.environ.get("ADMIN_PASSWORD","")
+            if user and user["username"]=="admin" and env_admin_password and secrets.compare_digest(password, env_admin_password):
+                valid=True
+                con.execute("UPDATE users SET password=? WHERE id=?",
+                            (generate_password_hash(env_admin_password), user["id"]))
+        if user and valid:
+            session.clear()
             session.update(user_id=user["id"],username=user["username"],role=user["role"])
             return redirect(url_for("dashboard"))
-        flash("Invalid username or password.")
+        flash("Invalid username or password. Check username spelling and password, then try again.")
     return page("Login", """<div class="card"><h2>Login</h2><form method="post"><label>Username</label><input name="username" required><label>Password</label><input name="password" type="password" required><button>Login</button></form><p class="muted">First-time admin: username <b>admin</b>; set ADMIN_PASSWORD before deployment.</p></div>""")
 
 @app.route("/logout")
