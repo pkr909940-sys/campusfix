@@ -166,9 +166,22 @@ def login():
 def logout():
     session.clear(); return redirect(url_for("home"))
 
+@app.route("/admin/dashboard")
+@login_required
+def admin_dashboard():
+    if session.get("role") != "admin":
+        flash("Admin access required.")
+        return redirect(url_for("dashboard"))
+    with db() as con:
+        rows=con.execute("SELECT c.*,u.username FROM complaints c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC").fetchall()
+    body="<div class='card'><h1>Admin Dashboard</h1><h2>All Student Complaints</h2>{% for c in rows %}<p>#{{c.id}} — {{c.username}} — {{c.title}} — {{c.status}} <a href='{{url_for(\"detail\",cid=c.id)}}'>View</a></p>{% else %}<p>No complaints yet.</p>{% endfor %}</div>"
+    return render_template_string(STYLE+NAV+"<div class='wrap'>"+body+"</div>",rows=rows)
+
 @app.route("/dashboard")
 @login_required
 def dashboard():
+    if session.get("role") == "admin":
+        return redirect(url_for("admin_dashboard"))
     with db() as con:
         if session["role"] in ("admin","staff"):
             rows=con.execute("""SELECT c.*,u.username FROM complaints c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC""").fetchall()
