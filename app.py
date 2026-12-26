@@ -1,4 +1,6 @@
-import os, sqlite3, secrets, csv, io, smtplib
+import os, sqlite3, secrets, csv, io, smtplib, re, base64
+import urllib.request as urlrequest
+import urllib.parse as urlparse
 from datetime import datetime
 from functools import wraps
 from email.message import EmailMessage
@@ -32,7 +34,11 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT, description TEXT,
             category TEXT, priority TEXT, location TEXT, latitude TEXT, longitude TEXT,
             photo TEXT, repair_photo TEXT, status TEXT DEFAULT 'Submitted',
-            staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT)""")
+            staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT)""")
+        # Safe migration for databases created before phone collection was added.
+        complaint_columns = [row["name"] for row in con.execute("PRAGMA table_info(complaints)").fetchall()]
+        if "phone" not in complaint_columns:
+            con.execute("ALTER TABLE complaints ADD COLUMN phone TEXT")
         if not con.execute("SELECT id FROM users WHERE username='admin'").fetchone():
             con.execute("INSERT INTO users(username,password,role) VALUES(?,?,?)",
                         ("admin", generate_password_hash(os.environ.get("ADMIN_PASSWORD", "ChangeMe123!")), "admin"))
@@ -96,6 +102,26 @@ def send_notification(subject, body):
         server.starttls()
         server.login(os.environ.get("SMTP_USER", ""), os.environ.get("SMTP_PASSWORD", ""))
         server.send_message(msg)
+
+def send_sms(phone, message):
+    """Send an SMS through a configured Twilio account. Returns False if not configured or failed."""
+    sid=os.environ.get("TWILIO_ACCOUNT_SID","").strip()
+    token=os.environ.get("TWILIO_AUTH_TOKEN","").strip()
+    sender=os.environ.get("TWILIO_PHONE_NUMBER","").strip()
+    if not (sid and token and sender and phone):
+        return False
+    recipient=phone if phone.startswith("+") else "+91"+phone
+    endpoint="https://api.twilio.com/2010-04-01/Accounts/"+sid+"/Messages.json"
+    payload=urlparse.urlencode({"To":recipient,"From":sender,"Body":message}).encode()
+    auth=base64.b64encode((sid+":"+token).encode()).decode()
+    req=urlrequest.Request(endpoint,data=payload,headers={"Authorization":"Basic "+auth,"Content-Type":"application/x-www-form-urlencoded"})
+    try:
+        with urlrequest.urlopen(req,timeout=12) as response:
+            return 200 <= response.status < 300
+    except Exception:
+        app.logger.exception("SMS provider request failed")
+        return False
+
 
 STYLE = """
 <style>
@@ -202,7 +228,14 @@ def dashboard():
 def new_complaint():
     if request.method=="POST":
         title=request.form.get("title","").strip(); desc=request.form.get("description","").strip()
-        if not title or not desc: flash("Please enter title and description.")
+        phone=re.sub(r"\D","",request.form.get("phone",""))
+        sms_consent=request.form.get("sms_consent")=="yes"
+        if not title or not desc:
+            flash("Please enter title and description.")
+        elif not re.fullmatch(r"[6-9][0-9]{9}",phone):
+            flash("Please enter a valid 10-digit Indian mobile number.")
+        elif not sms_consent:
+            flash("Please confirm consent to receive complaint status SMS updates.")
         else:
             category=request.form.get("category") or classify(title+" "+desc)
             priority=request.form.get("priority","Medium")
@@ -210,12 +243,16 @@ def new_complaint():
             photo=save_image(request.files.get("photo"))
             now=datetime.now().strftime("%Y-%m-%d %H:%M")
             with db() as con:
-                cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),request.form.get("latitude",""),request.form.get("longitude",""),photo,now,now))
+                cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),request.form.get("latitude",""),request.form.get("longitude",""),photo,now,now,phone))
                 cid=cur.lastrowid
             try: send_notification("New CampusFix complaint #"+str(cid),title+"\n"+desc)
             except Exception: pass
-            flash("Complaint submitted successfully.")
+            sms_sent=send_sms(phone,"CampusFix: Your complaint #"+str(cid)+" has been submitted. We will SMS you when its status changes.")
+            if sms_sent:
+                flash("Complaint submitted. SMS confirmation sent; future status updates will also be sent.")
+            else:
+                flash("Complaint submitted, but SMS is not active yet. The SMS service must be configured by the admin.")
             return redirect(url_for("dashboard"))
     return page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data">
     <label>Problem title</label><input name="title" required>
@@ -227,7 +264,7 @@ def new_complaint():
     <button type="button" onclick="getLocation()">Capture GPS location</button> <small id="gpsmsg">GPS is optional; browser permission required.</small>
     <label>Problem photo (JPG/PNG/WEBP, max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment">
     <button>Submit Complaint</button></form></div>
-    <script>function getLocation(){const m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS not supported';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured';},()=>m.textContent='Location permission denied or unavailable.');}</script>""").replace if False else page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data"><label>Problem title</label><input name="title" required><label>Description</label><textarea name="description" rows="4" required></textarea><label>Category</label><select name="category"><option value="">Auto Detect</option>{% for c in categories %}<option>{{c}}</option>{% endfor %}</select><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select><label>Campus location / building</label><input name="location"><input type="hidden" name="latitude" id="lat"><input type="hidden" name="longitude" id="lon"><button type="button" onclick="getLocation()">Capture GPS location</button> <small id="gpsmsg">GPS optional; browser permission required.</small><label>Problem photo (max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment"><button>Submit Complaint</button></form></div><script>function getLocation(){let m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS unavailable';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='GPS captured';},()=>m.textContent='GPS permission denied');}</script>""")
+    <script>function getLocation(){const m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS not supported';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured';},()=>m.textContent='Location permission denied or unavailable.');}</script>""").replace if False else page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data"><label>Problem title</label><input name="title" required><label>Description</label><textarea name="description" rows="4" required></textarea><label>Mobile number (10 digits)</label><input name="phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" minlength="10" placeholder="Enter your 10-digit mobile number" required><label><input type="checkbox" name="sms_consent" value="yes" required style="width:auto;margin-right:8px">I agree to receive SMS about this complaint and its status updates.</label><small>Your number will be used only for complaint-related updates.</small><label>Category</label><select name="category"><option value="">Auto Detect</option>{% for c in categories %}<option>{{c}}</option>{% endfor %}</select><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select><label>Campus location / building</label><input name="location"><input type="hidden" name="latitude" id="lat"><input type="hidden" name="longitude" id="lon"><button type="button" onclick="getLocation()">Capture GPS location</button> <small id="gpsmsg">GPS optional; browser permission required.</small><label>Problem photo (max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment"><button>Submit Complaint</button></form></div><script>function getLocation(){let m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS unavailable';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='GPS captured';},()=>m.textContent='GPS permission denied');}</script>""")
 
 @app.route("/complaint/<int:cid>", methods=["GET","POST"])
 @login_required
@@ -243,6 +280,8 @@ def detail(cid):
             note=request.form.get("staff_note","")
             con.execute("UPDATE complaints SET status=?,staff_note=?,repair_photo=COALESCE(?,repair_photo),updated_at=? WHERE id=?",
                         (status,note,repair,datetime.now().strftime("%Y-%m-%d %H:%M"),cid))
+            if status != c["status"] and c["phone"]:
+                send_sms(c["phone"],"CampusFix update: Complaint #"+str(cid)+" status is now "+status+". Log in to view details.")
             flash("Complaint updated.")
             return redirect(url_for("detail",cid=cid))
     body="""<div class="card"><h2>Complaint #{{c.id}} — {{c.title}}</h2><p><b>Status:</b> <span class="pill">{{c.status}}</span> &nbsp; <b>Priority:</b> {{c.priority}}</p><p><b>Category:</b> {{c.category}}</p><p><b>Location:</b> {{c.location or 'Not provided'}}</p><p><b>Description:</b><br>{{c.description}}</p><p><b>Submitted by:</b> {{c.username}} | {{c.created_at}}</p>{% if c.latitude and c.longitude %}<p>GPS: {{c.latitude}}, {{c.longitude}}</p>{% endif %}
