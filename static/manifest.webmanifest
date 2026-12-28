@@ -1,0 +1,19 @@
+{
+  "name": "CampusFix AI - G.P. Purnea",
+  "short_name": "CampusFix",
+  "description": "G.P. Purnea campus complaint and support portal",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#edf3ff",
+  "theme_color": "#071b50",
+  "icons": [
+    {
+      "src": "/static/campusfix-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
