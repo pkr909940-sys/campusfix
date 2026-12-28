@@ -21,6 +21,7 @@ h1{font-size:clamp(38px,5.8vw,68px);line-height:1.02;letter-spacing:-2px;color:#
 .side{background:#fff;padding:28px}.side h2{margin:4px 0 20px;color:#10285b}
 .feature{display:flex;gap:13px;padding:16px 0;border-bottom:1px solid #e8eef8;align-items:flex-start}
 .feature:last-child{border:0}.ico{width:42px;height:42px;flex:0 0 42px;display:grid;place-items:center;background:#eaf2ff;border-radius:13px;font-size:20px}
+.feature{border-radius:12px}.feature-link{display:flex;gap:13px;align-items:flex-start;flex:1;color:inherit;text-decoration:none}.feature-link:hover b{color:#1769e8}.feature-cta{display:inline-block;margin-top:7px;color:#1769e8;font-size:12px;font-weight:800}.feature:focus-within{outline:2px solid #1769e8;outline-offset:3px}
 .feature b{display:block;color:#142b57;margin-bottom:4px}.feature small{color:#64748b;line-height:1.55}
 .band{max-width:1196px;margin:0 auto 36px;padding:0 22px}.band-inner{background:#071b50;color:#fff;border-radius:20px;padding:23px 28px;display:flex;justify-content:space-between;gap:18px;align-items:center;flex-wrap:wrap}
 .band strong{font-size:18px}.band span{color:#c6d7ff;font-size:14px}
@@ -38,11 +39,11 @@ footer{text-align:center;padding:20px;color:#71809a;font-size:13px}
 <div class="actions"><a class="btn" href="/register">Get Started&nbsp; →</a><a class="btn alt" href="/login">Login to Dashboard</a></div>
 <div class="college">G.P. PURNEA &nbsp;·&nbsp; CAMPUS SUPPORT PORTAL</div></section>
 <section class="side"><h2>Everything in one place</h2>
-<div class="feature"><div class="ico">📢</div><div><b>Report campus issues</b><small>Submit a complaint with its details, category and a supporting photo.</small></div></div>
-<div class="feature"><div class="ico">📍</div><div><b>Share issue location</b><small>Add the campus block or location and capture GPS when available.</small></div></div>
-<div class="feature"><div class="ico">📊</div><div><b>Track complaint status</b><small>Follow submitted, in-progress and resolved complaints from your dashboard.</small></div></div>
-<div class="feature"><div class="ico">🛠️</div><div><b>Staff and admin workspace</b><small>Authorized staff can update progress; the admin area is restricted to admins.</small></div></div>
-<div class="feature"><div class="ico">🔔</div><div><b>Complaint updates</b><small>View status changes in the portal. SMS updates require an enabled SMS provider.</small></div></div>
+<div class="feature"><a class="feature-link" href="/register"><div class="ico">📢</div><div><b>Report campus issues</b><small>Submit a complaint with its details, category and a supporting photo.</small><span class="feature-cta">Create account / Report →</span></div></a></div>
+<div class="feature"><a class="feature-link" href="/login"><div class="ico">📍</div><div><b>Share issue location</b><small>Open the complaint form to add a campus block and capture GPS when available.</small><span class="feature-cta">Open complaint form →</span></div></a></div>
+<div class="feature"><a class="feature-link" href="/login"><div class="ico">📊</div><div><b>Track complaint status</b><small>Log in to follow submitted, in-progress and resolved complaints.</small><span class="feature-cta">Track complaints →</span></div></a></div>
+<div class="feature"><a class="feature-link" href="/login"><div class="ico">🛠️</div><div><b>Staff and admin workspace</b><small>Authorized staff can update progress; admin tools remain restricted.</small><span class="feature-cta">Staff / Admin login →</span></div></a></div>
+<div class="feature"><a class="feature-link" href="/login"><div class="ico">🔔</div><div><b>Complaint updates</b><small>Log in to view the latest status and staff notes. SMS requires an enabled provider.</small><span class="feature-cta">View updates →</span></div></a></div>
 </section></main>
 <section class="band"><div class="band-inner"><strong>Report it. Prioritize it. Fix it.</strong><span>CampusFix AI · G.P. Purnea · A step towards a smarter campus</span></div></section>
 <footer>© CampusFix AI · G.P. Purnea</footer>
