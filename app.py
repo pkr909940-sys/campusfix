@@ -26,6 +26,18 @@ app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 def pwa_manifest():
     return send_from_directory(os.path.join(APP_DIR, "static"), "manifest.webmanifest", mimetype="application/manifest+json")
 
+@app.route("/pwa-icon-192.png")
+def pwa_icon_192():
+    path = os.path.join(APP_DIR, "static", "campusfix-icon-192.png.b64")
+    with open(path, "r", encoding="ascii") as icon_file:
+        return Response(base64.b64decode(icon_file.read()), mimetype="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
+@app.route("/pwa-icon-512.png")
+def pwa_icon_512():
+    path = os.path.join(APP_DIR, "static", "campusfix-icon-512.png.b64")
+    with open(path, "r", encoding="ascii") as icon_file:
+        return Response(base64.b64decode(icon_file.read()), mimetype="image/png", headers={"Cache-Control": "public, max-age=86400"})
+
 @app.route("/service-worker.js")
 def pwa_service_worker():
     response = send_from_directory(os.path.join(APP_DIR, "static"), "service-worker.js", mimetype="application/javascript")
