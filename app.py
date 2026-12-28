@@ -386,6 +386,15 @@ def new_complaint():
         roll_no=request.form.get("roll_no","").strip()
         phone=re.sub(r"\D","",request.form.get("phone",""))
         sms_consent=request.form.get("sms_consent")=="yes"
+        latitude=request.form.get("latitude","").strip()
+        longitude=request.form.get("longitude","").strip()
+        gps_verified="Not verified"
+        try:
+            if latitude and longitude:
+                distance=campus_distance_m(latitude,longitude)
+                gps_verified="Verified" if distance <= CAMPUS_RADIUS_METERS else "Outside campus"
+        except (TypeError, ValueError):
+            latitude=longitude=""
         if not title or not desc:
             flash("Please enter title and description.")
         elif not re.fullmatch(r"[A-Za-z0-9/-]{2,20}",roll_no):
@@ -394,20 +403,13 @@ def new_complaint():
             flash("Please enter a valid 10-digit Indian mobile number.")
         elif not sms_consent:
             flash("Please confirm consent to receive complaint status SMS updates.")
+        elif gps_verified != "Verified":
+            flash("Complaint submit nahi hui: pehle GPS verify karein aur G.P. Purnea campus ke 250 metre ke andar hon. Location permission allow karke dobara Verify Campus GPS dabayein.")
         else:
             category=request.form.get("category") or classify(title+" "+desc)
             priority=request.form.get("priority","Medium")
             if priority not in ("Low","Medium","High"): priority="Medium"
             photo=save_image(request.files.get("photo"))
-            latitude=request.form.get("latitude","").strip()
-            longitude=request.form.get("longitude","").strip()
-            gps_verified="Not verified"
-            try:
-                if latitude and longitude:
-                    distance=campus_distance_m(latitude,longitude)
-                    gps_verified="Verified" if distance <= CAMPUS_RADIUS_METERS else "Outside campus"
-            except (TypeError, ValueError):
-                latitude=longitude=""
             now=datetime.now().strftime("%Y-%m-%d %H:%M")
             with db() as con:
                 cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone,roll_no,gps_verified)
@@ -431,7 +433,7 @@ def new_complaint():
     <button type="button" onclick="getLocation()">Capture GPS location</button> <small id="gpsmsg">GPS is optional; browser permission required.</small>
     <label>Problem photo (JPG/PNG/WEBP, max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment">
     <button>Submit Complaint</button></form></div>
-    <script>function getLocation(){const m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS not supported';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured';},()=>m.textContent='Location permission denied or unavailable.');}</script>""").replace if False else page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data"><label>Roll Number</label><input name="roll_no" required minlength="2" maxlength="20" pattern="[A-Za-z0-9/-]{2,20}" placeholder="Enter your college roll number"><label>Problem title</label><input name="title" required><label>Description</label><textarea name="description" rows="4" required></textarea><label>Mobile number (10 digits)</label><input name="phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" minlength="10" placeholder="Enter your 10-digit mobile number" required><label><input type="checkbox" name="sms_consent" value="yes" required style="width:auto;margin-right:8px">I agree to receive SMS about this complaint and its status updates.</label><small>Your number will be used only for complaint-related updates.</small><label>Category</label><select name="category"><option value="">Auto Detect</option>{% for c in categories %}<option>{{c}}</option>{% endfor %}</select><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select><label>Campus location / building</label><input name="location"><input type="hidden" name="latitude" id="lat"><input type="hidden" name="longitude" id="lon"><button type="button" onclick="getLocation()">Verify Campus GPS</button> <small id="gpsmsg">Allow location. Campus radius: 250 metres. GPS is optional; complaints can still be submitted without verification.</small><label>Problem photo (max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment"><button>Submit Complaint</button></form></div><script>function getLocation(){let m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS unavailable';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured. Campus verification will be checked when you submit.';},()=>m.textContent='GPS permission denied. You can still submit without verification.',{enableHighAccuracy:true,timeout:15000,maximumAge:0});}</script>""")
+    <script>function getLocation(){const m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS not supported';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured';},()=>m.textContent='Location permission denied or unavailable.');}</script>""").replace if False else page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data"><label>Roll Number</label><input name="roll_no" required minlength="2" maxlength="20" pattern="[A-Za-z0-9/-]{2,20}" placeholder="Enter your college roll number"><label>Problem title</label><input name="title" required><label>Description</label><textarea name="description" rows="4" required></textarea><label>Mobile number (10 digits)</label><input name="phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" minlength="10" placeholder="Enter your 10-digit mobile number" required><label><input type="checkbox" name="sms_consent" value="yes" required style="width:auto;margin-right:8px">I agree to receive SMS about this complaint and its status updates.</label><small>Your number will be used only for complaint-related updates.</small><label>Category</label><select name="category"><option value="">Auto Detect</option>{% for c in categories %}<option>{{c}}</option>{% endfor %}</select><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select><label>Campus location / building</label><input name="location"><input type="hidden" name="latitude" id="lat"><input type="hidden" name="longitude" id="lon"><button type="button" onclick="getLocation()">Verify Campus GPS</button> <small id="gpsmsg">Allow location. Mandatory: complaint tabhi submit hogi jab GPS G.P. Purnea campus ke 250 metres ke andar verify hoga.</small><label>Problem photo (max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment"><button>Submit Complaint</button></form></div><script>function getLocation(){let m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS unavailable';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='GPS captured. Campus ke 250 metres ke andar hone par hi complaint submit hogi.';},()=>m.textContent='GPS permission denied. Permission allow karke dobara try karein; bina GPS complaint submit nahi hogi.',{enableHighAccuracy:true,timeout:15000,maximumAge:0});}</script>""")
 
 @app.route("/complaint/<int:cid>", methods=["GET","POST"])
 @login_required
