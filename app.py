@@ -34,11 +34,13 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT, description TEXT,
             category TEXT, priority TEXT, location TEXT, latitude TEXT, longitude TEXT,
             photo TEXT, repair_photo TEXT, status TEXT DEFAULT 'Submitted',
-            staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT)""")
+            staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id INTEGER)""")
         # Safe migration for databases created before phone collection was added.
         complaint_columns = [row["name"] for row in con.execute("PRAGMA table_info(complaints)").fetchall()]
         if "phone" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN phone TEXT")
+        if "assigned_staff_id" not in complaint_columns:
+            con.execute("ALTER TABLE complaints ADD COLUMN assigned_staff_id INTEGER")
         if not con.execute("SELECT id FROM users WHERE username='admin'").fetchone():
             con.execute("INSERT INTO users(username,password,role) VALUES(?,?,?)",
                         ("admin", generate_password_hash(os.environ.get("ADMIN_PASSWORD", "ChangeMe123!")), "admin"))
@@ -237,6 +239,7 @@ def admin_dashboard():
         counts={st:con.execute("SELECT COUNT(*) n FROM complaints WHERE status=?",(st,)).fetchone()["n"] for st in STATUSES}
         student_count=con.execute("SELECT COUNT(*) n FROM users WHERE role='student'").fetchone()["n"]
         staff_count=con.execute("SELECT COUNT(*) n FROM users WHERE role='staff'").fetchone()["n"]
+        staff_rows=con.execute("SELECT id,username FROM users WHERE role='staff' ORDER BY username").fetchall()
         if selected_status=="All":
             rows=con.execute("""SELECT c.*,u.username FROM complaints c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC LIMIT 250""").fetchall()
         else:
@@ -267,10 +270,10 @@ def admin_dashboard():
     </section>
     <section class="mgmt-panel"><h2>All Campus Complaints</h2>
     <form class="mgmt-filter" method="get"><label for="status">Filter by status</label><select id="status" name="status">{% for st in ['All']+statuses %}<option value="{{st}}" {% if st==selected_status %}selected{% endif %}>{{st}}</option>{% endfor %}</select><button type="submit">Apply Filter</button><a href="{{url_for('admin_dashboard')}}">Clear</a></form>
-    <div class="mgmt-table">{% if rows %}<table><thead><tr><th>ID</th><th>Student</th><th>Complaint</th><th>Category</th><th>Priority</th><th>Location</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead><tbody>{% for c in rows %}<tr><td>#{{c.id}}</td><td>{{c.username}}</td><td>{{c.title}}</td><td>{{c.category}}</td><td>{{c.priority}}</td><td>{{c.location or '—'}}</td><td><span class="mgmt-pill">{{c.status}}</span></td><td>{{c.updated_at or c.created_at}}</td><td><a href="{{url_for('detail',cid=c.id)}}">Review / Update</a></td></tr>{% endfor %}</tbody></table>{% else %}<p>No complaints in this view.</p>{% endif %}</div>
+    <div class="mgmt-table">{% if rows %}<table><thead><tr><th>ID</th><th>Student</th><th>Complaint</th><th>Category</th><th>Priority</th><th>Location</th><th>Status</th><th>Assigned Staff</th><th>Updated</th><th>Action</th></tr></thead><tbody>{% for c in rows %}<tr><td>#{{c.id}}</td><td>{{c.username}}</td><td>{{c.title}}</td><td>{{c.category}}</td><td>{{c.priority}}</td><td>{{c.location or '—'}}</td><td><span class="mgmt-pill">{{c.status}}</span></td><td><form method="post" action="{{url_for('assign_complaint',cid=c.id)}}"><select name="staff_id" aria-label="Assign staff"><option value="">Unassigned</option>{% for st in staff_rows %}<option value="{{st.id}}" {% if c.assigned_staff_id==st.id %}selected{% endif %}>{{st.username}}</option>{% endfor %}</select><button type="submit">Assign</button></form></td><td>{{c.updated_at or c.created_at}}</td><td><a href="{{url_for('detail',cid=c.id)}}">Review / Update</a></td></tr>{% endfor %}</tbody></table>{% else %}<p>No complaints in this view.</p>{% endif %}</div>
     <p class="muted" style="margin-top:14px">For privacy, this management area is visible only to the college admin account. Staff can update assigned complaint progress after signing in.</p>
     </section></main>"""
-    return render_template_string(STYLE+NAV+body,rows=rows,total=total,counts=counts,student_count=student_count,staff_count=staff_count,selected_status=selected_status,statuses=STATUSES)
+    return render_template_string(STYLE+NAV+body,rows=rows,total=total,counts=counts,student_count=student_count,staff_count=staff_count,staff_rows=staff_rows,selected_status=selected_status,statuses=STATUSES)
 
 @app.route("/dashboard")
 @login_required
@@ -278,9 +281,12 @@ def dashboard():
     if session.get("role") == "admin":
         return redirect(url_for("admin_dashboard"))
     with db() as con:
-        if session["role"] in ("admin","staff"):
-            rows=con.execute("""SELECT c.*,u.username FROM complaints c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC""").fetchall()
-            counts={s:con.execute("SELECT COUNT(*) n FROM complaints WHERE status=?",(s,)).fetchone()["n"] for s in STATUSES}
+        if session["role"] == "staff":
+            rows=con.execute("""SELECT c.*,u.username FROM complaints c JOIN users u ON u.id=c.user_id WHERE c.assigned_staff_id=? ORDER BY c.id DESC""",(session["user_id"],)).fetchall()
+            counts={st:con.execute("SELECT COUNT(*) n FROM complaints WHERE assigned_staff_id=? AND status=?",(session["user_id"],st)).fetchone()["n"] for st in STATUSES}
+        elif session["role"] == "admin":
+            rows=[]
+            counts={st:0 for st in STATUSES}
         else:
             rows=con.execute("SELECT * FROM complaints WHERE user_id=? ORDER BY id DESC",(session["user_id"],)).fetchall()
             counts={st:con.execute("SELECT COUNT(*) n FROM complaints WHERE user_id=? AND status=?",(session["user_id"],st)).fetchone()["n"] for st in STATUSES}
@@ -346,7 +352,8 @@ def detail(cid):
     with db() as con:
         c=con.execute("SELECT c.*,u.username FROM complaints c JOIN users u ON u.id=c.user_id WHERE c.id=?",(cid,)).fetchone()
         if not c: return "Complaint not found",404
-        if session["role"] not in ("admin","staff") and c["user_id"]!=session["user_id"]: return "Forbidden",403
+        if session["role"] == "student" and c["user_id"] != session["user_id"]: return "Forbidden",403
+        if session["role"] == "staff" and c["assigned_staff_id"] != session["user_id"]: return "Forbidden",403
         if request.method=="POST" and session["role"] in ("admin","staff"):
             status=request.form.get("status","Submitted")
             if status not in STATUSES: status="Submitted"
@@ -378,6 +385,24 @@ def export_csv():
     out=io.StringIO(); w=csv.writer(out); w.writerow(rows[0].keys() if rows else ["id","title","description","category","priority","location","status","created_at","updated_at"])
     for r in rows: w.writerow(list(r))
     return Response(out.getvalue(),mimetype="text/csv",headers={"Content-Disposition":"attachment; filename=campusfix_reports.csv"})
+
+@app.route("/admin/assign/<int:cid>", methods=["POST"])
+@login_required
+def assign_complaint(cid):
+    if session.get("role") != "admin":
+        return "College management access required.", 403
+    staff_id=request.form.get("staff_id","").strip()
+    with db() as con:
+        complaint=con.execute("SELECT id FROM complaints WHERE id=?",(cid,)).fetchone()
+        if not complaint: return "Complaint not found",404
+        if staff_id:
+            staff=con.execute("SELECT id FROM users WHERE id=? AND role='staff'",(staff_id,)).fetchone()
+            if not staff:
+                flash("Please select a valid staff account.")
+                return redirect(url_for("admin_dashboard"))
+        con.execute("UPDATE complaints SET assigned_staff_id=? WHERE id=?",(int(staff_id) if staff_id else None,cid))
+    flash("Complaint assignment updated.")
+    return redirect(url_for("admin_dashboard"))
 
 @app.route("/admin/create-staff", methods=["GET","POST"])
 @login_required
