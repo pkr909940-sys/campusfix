@@ -221,6 +221,25 @@ def login():
         flash("Invalid username or password. Check username spelling and password, then try again.")
     return page("Login", """<div class="card"><h2>Login</h2><form method="post"><label>Username</label><input name="username" required><label>Password</label><input name="password" type="password" required><button>Login</button></form><p class="muted">First-time admin: username <b>admin</b>; set ADMIN_PASSWORD before deployment.</p></div>""")
 
+@app.route("/admin-login", methods=["GET","POST"])
+def admin_login():
+    if request.method=="POST":
+        username=request.form.get("username","").strip()
+        password=request.form.get("password","")
+        with db() as con:
+            user=con.execute("SELECT * FROM users WHERE username=?",(username,)).fetchone()
+            env_admin_password=os.environ.get("ADMIN_PASSWORD","")
+            valid=bool(user and user["role"]=="admin" and check_password_hash(user["password"],password))
+            if user and user["role"]=="admin" and user["username"]=="admin" and env_admin_password and secrets.compare_digest(password,env_admin_password):
+                valid=True
+                con.execute("UPDATE users SET password=? WHERE id=?",(generate_password_hash(env_admin_password),user["id"]))
+        if user and user["role"]=="admin" and valid:
+            session.clear()
+            session.update(user_id=user["id"],username=user["username"],role="admin")
+            return redirect(url_for("admin_dashboard"))
+        flash("Admin username ya password galat hai.")
+    return page("Admin Login", '<div class="card"><h2>College Admin Login</h2><p class="muted">Yeh login sirf authorized college administrator ke liye hai.</p><form method="post"><label>Admin Username</label><input name="username" required autocomplete="username"><label>Admin Password</label><input name="password" type="password" required autocomplete="current-password"><button>Open Admin Dashboard</button></form></div>')
+
 @app.route("/logout")
 def logout():
     session.clear(); return redirect(url_for("home"))
