@@ -1,38 +1,49 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>CampusFix AI | Campus Complaint Portal</title>
-  <style>
-    *{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:#f3f6fb;color:#172033}
-    header{background:#14213d;color:#fff;padding:18px 6%;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
-    header a{color:#fff;text-decoration:none;margin-left:16px}.hero{max-width:1050px;margin:70px auto;padding:0 20px;display:grid;grid-template-columns:1.3fr .7fr;gap:30px;align-items:center}
-    .panel{background:#fff;padding:32px;border-radius:18px;box-shadow:0 8px 30px #14213d12}
-    h1{font-size:clamp(36px,5vw,58px);line-height:1.05;margin:0 0 18px;color:#14213d}
-    p{line-height:1.7;color:#526078}.btn{display:inline-block;background:#1769aa;color:#fff;padding:13px 20px;border-radius:9px;text-decoration:none;margin:8px 8px 0 0;font-weight:bold}
-    .secondary{background:#e8f1fa;color:#14558a}.feature{padding:13px 0;border-bottom:1px solid #e8edf4}.feature:last-child{border:0}
-    footer{text-align:center;padding:25px;color:#64748b}@media(max-width:700px){.hero{grid-template-columns:1fr;margin:30px auto}.panel{padding:24px}}
-  </style>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CampusFix AI | G.P. Purnea</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:Inter,Arial,sans-serif;background:#eef4ff;color:#10224d}
+header{display:flex;align-items:center;justify-content:space-between;gap:15px;padding:18px clamp(18px,5vw,70px);background:#071b50;color:#fff}
+.brand{font-size:23px;font-weight:850;letter-spacing:-.5px}.brand span{color:#65a8ff}
+nav{background:transparent;padding:0}nav a{color:#fff;text-decoration:none;margin-left:18px;font-weight:650}
+.hero{max-width:1240px;margin:44px auto;padding:0 22px;display:grid;grid-template-columns:1.15fr .85fr;gap:22px;align-items:stretch}
+.main,.side{border-radius:26px;overflow:hidden;box-shadow:0 16px 40px #102b5c12}
+.main{padding:clamp(28px,5vw,58px);background:linear-gradient(125deg,#dceaff,#f6f9ff 62%,#c6ddff);position:relative}
+.eyebrow{font-size:12px;letter-spacing:2px;font-weight:800;color:#1769aa}
+h1{font-size:clamp(38px,5.8vw,68px);line-height:1.02;letter-spacing:-2px;color:#08245a;margin:18px 0}
+.lead{font-size:17px;line-height:1.75;color:#40577d;max-width:620px}
+.actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:28px}
+.btn{display:inline-block;padding:14px 22px;border-radius:12px;background:#1769e8;color:white;text-decoration:none;font-weight:750}
+.btn.alt{background:#fff;color:#174b96;border:1px solid #c9dcff}
+.college{display:inline-block;margin-top:32px;padding:10px 15px;background:#ffffffb8;border:1px solid #c5dcff;border-radius:12px;font-weight:800;color:#164b92}
+.side{background:#fff;padding:28px}.side h2{margin:4px 0 20px;color:#10285b}
+.feature{display:flex;gap:13px;padding:16px 0;border-bottom:1px solid #e8eef8;align-items:flex-start}
+.feature:last-child{border:0}.ico{width:42px;height:42px;flex:0 0 42px;display:grid;place-items:center;background:#eaf2ff;border-radius:13px;font-size:20px}
+.feature b{display:block;color:#142b57;margin-bottom:4px}.feature small{color:#64748b;line-height:1.55}
+.band{max-width:1196px;margin:0 auto 36px;padding:0 22px}.band-inner{background:#071b50;color:#fff;border-radius:20px;padding:23px 28px;display:flex;justify-content:space-between;gap:18px;align-items:center;flex-wrap:wrap}
+.band strong{font-size:18px}.band span{color:#c6d7ff;font-size:14px}
+footer{text-align:center;padding:20px;color:#71809a;font-size:13px}
+@media(max-width:800px){.hero{grid-template-columns:1fr;margin:24px auto}.band-inner{align-items:flex-start;flex-direction:column}}
+@media(max-width:520px){header{align-items:flex-start;flex-direction:column}nav a{margin:0 14px 0 0}.hero{padding:0 14px}.side{padding:21px}.main{padding:27px 22px}}
+</style>
 </head>
 <body>
-<header><strong>CampusFix AI</strong><nav><a href="/login">Login</a><a href="/register">Register</a></nav></header>
+<header><div class="brand">CampusFix <span>AI</span></div><nav><a href="/login">Login</a><a href="/register">Create Account</a></nav></header>
 <main class="hero">
-  <section class="panel">
-    <p><strong>SMART CAMPUS COMPLAINT MANAGEMENT</strong></p>
-    <h1>Report it.<br>Prioritize it.<br>Fix it.</h1>
-    <p>One simple platform to report campus issues, follow their progress, and help create a better learning environment.</p>
-    <a class="btn" href="/register">Get Started</a>
-    <a class="btn secondary" href="/login">Login</a>
-  </section>
-  <section class="panel">
-    <h2>What you can do</h2>
-    <div class="feature">📢 <strong>Submit complaints</strong><br><small>Report campus problems with details and photos.</small></div>
-    <div class="feature">📍 <strong>Share location</strong><br><small>Add campus location and optional GPS coordinates.</small></div>
-    <div class="feature">📊 <strong>Track progress</strong><br><small>See whether a complaint is submitted, in progress, or resolved.</small></div>
-    <div class="feature">🛠️ <strong>Staff dashboard</strong><br><small>Staff can update status and attach repair photos.</small></div>
-  </section>
-</main>
-<footer>CampusFix AI · Report it, Prioritize it and Fix it.</footer>
-</body>
-</html>
+<section class="main"><div class="eyebrow">SMART CAMPUS COMPLAINT MANAGEMENT</div>
+<h1>Build a better campus.<br>One fix at a time.</h1>
+<p class="lead">A simple digital platform for G.P. Purnea to report campus problems, track complaint progress and help the right team take action.</p>
+<div class="actions"><a class="btn" href="/register">Get Started&nbsp; →</a><a class="btn alt" href="/login">Login to Dashboard</a></div>
+<div class="college">G.P. PURNEA &nbsp;·&nbsp; CAMPUS SUPPORT PORTAL</div></section>
+<section class="side"><h2>Everything in one place</h2>
+<div class="feature"><div class="ico">📢</div><div><b>Report campus issues</b><small>Submit a complaint with its details, category and a supporting photo.</small></div></div>
+<div class="feature"><div class="ico">📍</div><div><b>Share issue location</b><small>Add the campus block or location and capture GPS when available.</small></div></div>
+<div class="feature"><div class="ico">📊</div><div><b>Track complaint status</b><small>Follow submitted, in-progress and resolved complaints from your dashboard.</small></div></div>
+<div class="feature"><div class="ico">🛠️</div><div><b>Staff and admin workspace</b><small>Authorized staff can update progress; the admin area is restricted to admins.</small></div></div>
+<div class="feature"><div class="ico">🔔</div><div><b>Complaint updates</b><small>View status changes in the portal. SMS updates require an enabled SMS provider.</small></div></div>
+</section></main>
+<section class="band"><div class="band-inner"><strong>Report it. Prioritize it. Fix it.</strong><span>CampusFix AI · G.P. Purnea · A step towards a smarter campus</span></div></section>
+<footer>© CampusFix AI · G.P. Purnea</footer>
+</body></html>
