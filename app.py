@@ -245,16 +245,24 @@ def register():
         username=request.form.get("username","").strip()
         password=request.form.get("password","")
         if len(username)<3 or len(password)<8:
-            flash("Username must be 3+ characters and password 8+ characters.")
+            flash("Student ID/Username कम से कम 3 अक्षर और Password कम से कम 8 अक्षर का होना चाहिए.")
         else:
             try:
                 with db() as con:
-                    con.execute("INSERT INTO users(username,password,role) VALUES(?,?,?)",
+                    cur=con.execute("INSERT INTO users(username,password,role) VALUES(?,?,?) RETURNING id",
                                 (username,generate_password_hash(password),"student"))
-                flash("Account created. Please log in.")
-                return redirect(url_for("login"))
-            except (sqlite3.IntegrityError, psycopg.errors.UniqueViolation): flash("Username already exists.")
-    return page("Register", """<div class="card"><h2>Create Student Account</h2><form method="post"><label>Username</label><input name="username" required minlength="3"><label>Password (8+ characters)</label><input name="password" type="password" required minlength="8"><button>Create account</button></form></div>""")
+                    new_user=cur.fetchone()
+                # Registration is committed before the student is signed in.
+                session.clear()
+                session.update(user_id=new_user["id"],username=username,role="student")
+                flash("Student account successfully created. आपका ID इसी username के रूप में सेव है.")
+                return redirect(url_for("dashboard"))
+            except (sqlite3.IntegrityError, psycopg.errors.UniqueViolation):
+                flash("यह Student ID/Username पहले से मौजूद है. Login करें या दूसरा ID चुनें.")
+            except Exception:
+                app.logger.exception("Student registration failed")
+                flash("Account save नहीं हो पाया. कृपया कुछ देर बाद फिर कोशिश करें.")
+    return page("Register", """<div class="card"><h2>Create Student Account</h2><p class="muted">Student ID/Username और Password बनाएं. Account बनने के बाद आप सीधे Student Dashboard पर पहुंचेंगे.</p><form method="post"><label>Student ID / Username</label><input name="username" required minlength="3" maxlength="50" autocomplete="username"><label>Password (कम से कम 8 अक्षर)</label><input name="password" type="password" required minlength="8" autocomplete="new-password"><button>Create Student Account</button></form><p class="muted">पहले से account है? <a href="{{url_for('login')}}">Student Login</a></p></div>""")
 
 @app.route("/login", methods=["GET","POST"])
 def login():
