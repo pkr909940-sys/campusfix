@@ -136,6 +136,37 @@ small,.muted{color:#64748b}.pill{padding:5px 9px;background:#e7f0ff;border-radiu
 table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:10px;border-bottom:1px solid #e5eaf1}
 .alert{padding:10px;background:#fff1d6;border-radius:8px;margin-bottom:12px}
 img.preview{max-width:180px;border-radius:8px} .actions{display:flex;gap:10px;flex-wrap:wrap}
+
+/* CampusFix AI modern G.P. Purnea dashboard */
+body:has(.cf-dashboard)>nav{display:none}
+body:has(.cf-dashboard){background:#edf3ff;color:#10224d}
+.cf-dashboard{display:grid;grid-template-columns:220px minmax(0,1fr);gap:22px;max-width:1440px;margin:0 auto;padding:22px}
+.cf-side{background:#071b50;color:#fff;border-radius:22px;padding:24px 16px;min-height:calc(100vh - 44px);display:flex;flex-direction:column;gap:12px}
+.cf-brand{font-size:23px;font-weight:800;margin-bottom:2px}.cf-tag{font-size:12px;color:#c7d7ff;line-height:1.5;margin-bottom:22px}
+.cf-side a{color:#eaf1ff;text-decoration:none;padding:12px;border-radius:11px;display:block;font-weight:600}
+.cf-side a:hover,.cf-side a.active{background:#1769e8}
+.cf-side .cf-motto{margin-top:auto;color:#fbd34d;font-weight:700;font-style:italic;line-height:1.5}
+.cf-main{min-width:0}.cf-top{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;margin:5px 4px 18px}
+.cf-college{font-size:clamp(22px,3vw,32px);font-weight:800;color:#10285b}.cf-college small{display:block;font-size:13px;color:#52678d;margin-top:3px}
+.cf-live{background:#dcfce7;color:#15803d;border-radius:30px;padding:9px 16px;font-weight:700}
+.cf-hero{border-radius:22px;padding:34px 30px;margin-bottom:18px;background:linear-gradient(115deg,#dcecff 0%,#eff6ff 48%,#c5ddff 100%);border:1px solid #d5e4ff;position:relative;overflow:hidden}
+.cf-hero:after{content:'G.P. PURNEA';position:absolute;right:28px;bottom:22px;font-size:clamp(20px,4vw,48px);font-weight:900;color:#1769aa;opacity:.12;letter-spacing:2px}
+.cf-hero h1{font-size:clamp(27px,4vw,44px);color:#09265c;margin:0 0 8px}.cf-hero p{color:#35517f;margin:0;max-width:680px}
+.cf-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-bottom:18px}
+.cf-stat{background:#fff;border:1px solid #e1eaff;border-radius:17px;padding:18px;box-shadow:0 5px 18px #12346a0c}
+.cf-stat b{display:block;font-size:30px;color:#10285b}.cf-stat span{font-size:13px;color:#526078;font-weight:600}
+.cf-lower{display:grid;grid-template-columns:1fr 1.35fr;gap:16px}
+.cf-panel{background:#fff;border:1px solid #e1eaff;border-radius:18px;padding:20px;box-shadow:0 5px 18px #12346a0c;min-width:0}
+.cf-panel h2{font-size:19px;color:#10285b;margin-bottom:16px}
+.cf-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cf-action{display:block;padding:16px 13px;border-radius:13px;background:#1769e8;color:#fff;text-decoration:none;font-weight:700;line-height:1.35}
+.cf-action.green{background:#16a34a}.cf-action.purple{background:#7045e8}.cf-action.orange{background:#ea8508}
+.cf-tablewrap{overflow-x:auto}.cf-dashboard table{min-width:620px}.cf-dashboard th{color:#60708e;font-size:12px;text-transform:uppercase}
+.cf-dashboard .pill{background:#e8f1ff;color:#1756ad;font-weight:700}
+.cf-foot{text-align:center;color:#667a9d;font-size:12px;padding:20px 0 4px}
+@media(max-width:900px){.cf-dashboard{grid-template-columns:1fr;padding:12px}.cf-side{min-height:auto;display:flex;flex-direction:row;align-items:center;flex-wrap:wrap;padding:13px}.cf-tag,.cf-motto{display:none}.cf-side a{padding:9px}.cf-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.cf-lower{grid-template-columns:1fr}}
+@media(max-width:520px){.cf-stats{gap:8px}.cf-stat{padding:13px}.cf-stat b{font-size:24px}.cf-hero{padding:24px 18px}.cf-actions{grid-template-columns:1fr 1fr}}
+
 </style>
 """
 NAV = """<nav><div><b>CampusFix AI</b> <small style="color:#dbeafe">Report it • Prioritize it • Fix it</small></div>
@@ -214,13 +245,18 @@ def dashboard():
             counts={s:con.execute("SELECT COUNT(*) n FROM complaints WHERE status=?",(s,)).fetchone()["n"] for s in STATUSES}
         else:
             rows=con.execute("SELECT * FROM complaints WHERE user_id=? ORDER BY id DESC",(session["user_id"],)).fetchall()
-            counts={}
-    body="""<div class="card"><h1>Dashboard</h1><p>Welcome, {{session.username}} ({{session.role}})</p>
-    {% if counts %}<div class="grid">{% for k,v in counts.items() %}<div class="card"><h2>{{v}}</h2><span>{{k}}</span></div>{% endfor %}</div>{% endif %}
-    <a class="btn" href="{{url_for('new_complaint')}}">+ Submit Complaint</a></div>
-    <div class="card"><h2>{% if session.role in ['admin','staff'] %}All Complaints{% else %}My Complaints{% endif %}</h2>
-    {% if rows %}<table><tr><th>ID</th><th>Title</th><th>Category</th><th>Priority</th><th>Status</th><th>Created</th><th></th></tr>
-    {% for c in rows %}<tr><td>#{{c.id}}</td><td>{{c.title}}</td><td>{{c.category}}</td><td>{{c.priority}}</td><td><span class="pill">{{c.status}}</span></td><td>{{c.created_at}}</td><td><a href="{{url_for('detail',cid=c.id)}}">View</a></td></tr>{% endfor %}</table>{% else %}<p>No complaints yet.</p>{% endif %}</div>"""
+            counts={st:con.execute("SELECT COUNT(*) n FROM complaints WHERE user_id=? AND status=?",(session["user_id"],st)).fetchone()["n"] for st in STATUSES}
+    body="""<div class="cf-dashboard">
+    <aside class="cf-side"><div class="cf-brand">CampusFix <span style="color:#60a5fa">AI</span></div><div class="cf-tag">G.P. Purnea Campus Support<br>Report it • Prioritize it • Fix it</div>
+    <a class="active" href="{{url_for('dashboard')}}">⌂ &nbsp; Dashboard</a><a href="{{url_for('dashboard')}}">▤ &nbsp; My Complaints</a>
+    <a href="{{url_for('new_complaint')}}">＋ &nbsp; New Complaint</a><a href="{{url_for('logout')}}">⇥ &nbsp; Logout</a>
+    <div class="cf-motto">Together for a<br>Better Campus</div></aside>
+    <main class="cf-main"><div class="cf-top"><div class="cf-college">G.P. Purnea <small>Government Polytechnic / College Campus · CampusFix AI</small></div><div class="cf-live">● Campus Support Portal</div></div>
+    <section class="cf-hero"><h1>Welcome to CampusFix AI</h1><p>G.P. Purnea Campus Support System — report campus issues, follow their progress and help build a better campus.</p><p style="font-weight:700;margin-top:12px">Report it, Prioritize it and Fix it.</p></section>
+    <section class="cf-stats"><div class="cf-stat"><b>{{rows|length}}</b><span>Complaints Shown</span></div><div class="cf-stat"><b>{{counts.get('Resolved',0)}}</b><span>Resolved</span></div><div class="cf-stat"><b>{{counts.get('Submitted',0)}}</b><span>Submitted</span></div><div class="cf-stat"><b>{{counts.get('In Progress',0)}}</b><span>In Progress</span></div></section>
+    <section class="cf-lower"><div class="cf-panel"><h2>⚡ Quick Actions</h2><div class="cf-actions"><a class="cf-action" href="{{url_for('new_complaint')}}">📢<br>Report a Complaint →</a><a class="cf-action green" href="#my-complaints">📍<br>Track Complaint →</a><a class="cf-action purple" href="#about-campus">ⓘ<br>About G.P. Purnea →</a><a class="cf-action orange" href="{{url_for('new_complaint')}}">＋<br>New Report →</a></div></div>
+    <div class="cf-panel" id="my-complaints"><h2>◷ {% if session.role in ['admin','staff'] %}Recent Complaints{% else %}My Recent Complaints{% endif %}</h2><div class="cf-tablewrap">{% if rows %}<table><tr><th>ID</th><th>Title</th><th>Category</th><th>Priority</th><th>Status</th><th>Created</th><th></th></tr>{% for c in rows %}<tr><td>#{{c.id}}</td><td>{{c.title}}</td><td>{{c.category}}</td><td>{{c.priority}}</td><td><span class="pill">{{c.status}}</span></td><td>{{c.created_at}}</td><td><a href="{{url_for('detail',cid=c.id)}}">View</a></td></tr>{% endfor %}</table>{% else %}<p>No complaints yet. Submit your first campus complaint.</p>{% endif %}</div></div></section>
+    <div class="cf-panel" id="about-campus" style="margin-top:16px"><h2>✦ CampusFix Features</h2><div class="grid"><div>✓ Easy Complaint Reporting</div><div>✓ Complaint Status Tracking</div><div>✓ Admin & Staff Dashboard</div><div>✓ Complaint Notifications</div></div></div><div class="cf-foot">G.P. Purnea &nbsp; | &nbsp; CampusFix AI — A Step Towards a Smart Campus</div></main></div>"""
     return render_template_string(STYLE+NAV+"<div class='wrap'>"+body+"</div>", rows=rows, counts=counts)
 
 @app.route("/complaint/new", methods=["GET","POST"])
