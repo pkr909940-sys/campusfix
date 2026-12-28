@@ -226,13 +226,51 @@ def logout():
 @app.route("/admin/dashboard")
 @login_required
 def admin_dashboard():
+    # Private college management dashboard: only the admin role may enter.
     if session.get("role") != "admin":
-        flash("Admin access required.")
-        return redirect(url_for("dashboard"))
+        return "College management access required.", 403
+    selected_status=request.args.get("status","All")
+    if selected_status not in ["All"]+STATUSES:
+        selected_status="All"
     with db() as con:
-        rows=con.execute("SELECT c.*,u.username FROM complaints c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC").fetchall()
-    body="<div class='card'><h1>Admin Dashboard</h1><h2>All Student Complaints</h2>{% for c in rows %}<p>#{{c.id}} — {{c.username}} — {{c.title}} — {{c.status}} <a href='{{url_for(\"detail\",cid=c.id)}}'>View</a></p>{% else %}<p>No complaints yet.</p>{% endfor %}</div>"
-    return render_template_string(STYLE+NAV+"<div class='wrap'>"+body+"</div>",rows=rows)
+        total=con.execute("SELECT COUNT(*) n FROM complaints").fetchone()["n"]
+        counts={st:con.execute("SELECT COUNT(*) n FROM complaints WHERE status=?",(st,)).fetchone()["n"] for st in STATUSES}
+        student_count=con.execute("SELECT COUNT(*) n FROM users WHERE role='student'").fetchone()["n"]
+        staff_count=con.execute("SELECT COUNT(*) n FROM users WHERE role='staff'").fetchone()["n"]
+        if selected_status=="All":
+            rows=con.execute("""SELECT c.*,u.username FROM complaints c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC LIMIT 250""").fetchall()
+        else:
+            rows=con.execute("""SELECT c.*,u.username FROM complaints c JOIN users u ON u.id=c.user_id WHERE c.status=? ORDER BY c.id DESC LIMIT 250""",(selected_status,)).fetchall()
+    body="""<style>
+    .mgmt{max-width:1380px;margin:24px auto;padding:0 18px;color:#13264d}
+    .mgmt-head{background:linear-gradient(120deg,#071b50,#174b9b);color:white;border-radius:20px;padding:26px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+    .mgmt-head h1{margin:0 0 7px;font-size:clamp(24px,4vw,36px)}.mgmt-head p{margin:0;color:#d5e5ff}
+    .mgmt-nav{display:flex;gap:9px;flex-wrap:wrap}.mgmt-nav a{background:#ffffff1c;border:1px solid #ffffff55;padding:10px 13px;border-radius:10px;color:white;text-decoration:none;font-weight:700}
+    .mgmt-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:13px;margin:18px 0}
+    .mgmt-stat{background:white;border:1px solid #e1e9f7;border-radius:15px;padding:17px;box-shadow:0 5px 18px #102b5c0a}
+    .mgmt-stat b{display:block;font-size:29px;color:#123d83}.mgmt-stat span{font-size:13px;color:#62718a;font-weight:650}
+    .mgmt-panel{background:white;border:1px solid #e1e9f7;border-radius:16px;padding:19px;box-shadow:0 5px 18px #102b5c0a}
+    .mgmt-filter{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0 16px}.mgmt-filter select{max-width:220px;margin:0}.mgmt-table{overflow-x:auto}.mgmt-table table{min-width:850px}.mgmt-table th{font-size:12px;text-transform:uppercase;color:#62718a}
+    .mgmt-table a{color:#1769c2;font-weight:700}.mgmt-pill{display:inline-block;padding:5px 9px;border-radius:20px;background:#eaf2ff;color:#174b96;font-size:12px;font-weight:750}
+    @media(max-width:650px){.mgmt-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.mgmt-head{padding:20px}}
+    </style>
+    <main class="mgmt">
+    <header class="mgmt-head"><div><div style="font-size:12px;letter-spacing:1.5px;font-weight:800;color:#a9ccff">G.P. PURNEA · PRIVATE MANAGEMENT</div><h1>College Admin Dashboard</h1><p>Manage campus complaints, staff accounts and resolution progress.</p></div>
+    <nav class="mgmt-nav"><a href="{{url_for('create_staff')}}">＋ Create Staff</a><a href="{{url_for('export_csv')}}">↓ Export CSV</a><a href="{{url_for('logout')}}">Logout</a></nav></header>
+    <section class="mgmt-stats">
+      <div class="mgmt-stat"><b>{{total}}</b><span>Total Complaints</span></div>
+      <div class="mgmt-stat"><b>{{counts.get('Submitted',0)}}</b><span>New / Submitted</span></div>
+      <div class="mgmt-stat"><b>{{counts.get('In Progress',0)}}</b><span>In Progress</span></div>
+      <div class="mgmt-stat"><b>{{counts.get('Resolved',0)}}</b><span>Resolved</span></div>
+      <div class="mgmt-stat"><b>{{counts.get('Rejected',0)}}</b><span>Rejected</span></div>
+      <div class="mgmt-stat"><b>{{student_count}} / {{staff_count}}</b><span>Students / Staff Accounts</span></div>
+    </section>
+    <section class="mgmt-panel"><h2>All Campus Complaints</h2>
+    <form class="mgmt-filter" method="get"><label for="status">Filter by status</label><select id="status" name="status">{% for st in ['All']+statuses %}<option value="{{st}}" {% if st==selected_status %}selected{% endif %}>{{st}}</option>{% endfor %}</select><button type="submit">Apply Filter</button><a href="{{url_for('admin_dashboard')}}">Clear</a></form>
+    <div class="mgmt-table">{% if rows %}<table><thead><tr><th>ID</th><th>Student</th><th>Complaint</th><th>Category</th><th>Priority</th><th>Location</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead><tbody>{% for c in rows %}<tr><td>#{{c.id}}</td><td>{{c.username}}</td><td>{{c.title}}</td><td>{{c.category}}</td><td>{{c.priority}}</td><td>{{c.location or '—'}}</td><td><span class="mgmt-pill">{{c.status}}</span></td><td>{{c.updated_at or c.created_at}}</td><td><a href="{{url_for('detail',cid=c.id)}}">Review / Update</a></td></tr>{% endfor %}</tbody></table>{% else %}<p>No complaints in this view.</p>{% endif %}</div>
+    <p class="muted" style="margin-top:14px">For privacy, this management area is visible only to the college admin account. Staff can update assigned complaint progress after signing in.</p>
+    </section></main>"""
+    return render_template_string(STYLE+NAV+body,rows=rows,total=total,counts=counts,student_count=student_count,staff_count=staff_count,selected_status=selected_status,statuses=STATUSES)
 
 @app.route("/dashboard")
 @login_required
