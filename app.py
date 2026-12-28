@@ -41,9 +41,15 @@ def init_db():
             con.execute("ALTER TABLE complaints ADD COLUMN phone TEXT")
         if "assigned_staff_id" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN assigned_staff_id INTEGER")
-        if not con.execute("SELECT id FROM users WHERE username='admin'").fetchone():
+        admin_username=os.environ.get("ADMIN_USERNAME","admin").strip()
+        admin_password=os.environ.get("ADMIN_PASSWORD","ChangeMe123!")
+        admin_user=con.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
+        if admin_user:
+            con.execute("UPDATE users SET username=?,password=? WHERE id=?",
+                        (admin_username,generate_password_hash(admin_password),admin_user["id"]))
+        else:
             con.execute("INSERT INTO users(username,password,role) VALUES(?,?,?)",
-                        ("admin", generate_password_hash(os.environ.get("ADMIN_PASSWORD", "ChangeMe123!")), "admin"))
+                        (admin_username,generate_password_hash(admin_password),"admin"))
 
 init_db()
 
@@ -210,7 +216,7 @@ def login():
             valid = bool(user and check_password_hash(user["password"], password))
             # Keep the admin login aligned with the current Render environment password.
             env_admin_password=os.environ.get("ADMIN_PASSWORD","")
-            if user and user["username"]=="admin" and env_admin_password and secrets.compare_digest(password, env_admin_password):
+            if user and user["username"]==os.environ.get("ADMIN_USERNAME","admin").strip() and env_admin_password and secrets.compare_digest(password, env_admin_password):
                 valid=True
                 con.execute("UPDATE users SET password=? WHERE id=?",
                             (generate_password_hash(env_admin_password), user["id"]))
@@ -219,7 +225,7 @@ def login():
             session.update(user_id=user["id"],username=user["username"],role=user["role"])
             return redirect(url_for("dashboard"))
         flash("Invalid username or password. Check username spelling and password, then try again.")
-    return page("Login", """<div class="card"><h2>Login</h2><form method="post"><label>Username</label><input name="username" required><label>Password</label><input name="password" type="password" required><button>Login</button></form><p class="muted">First-time admin: username <b>admin</b>; set ADMIN_PASSWORD before deployment.</p></div>""")
+    return page("Login", """<div class="card"><h2>Login</h2><form method="post"><label>Username</label><input name="username" required><label>Password</label><input name="password" type="password" required><button>Login</button></form><p class="muted">First-time admin: username configured by college; set ADMIN_USERNAME and ADMIN_PASSWORD in Render.</p></div>""")
 
 @app.route("/admin-login", methods=["GET","POST"])
 def admin_login():
@@ -230,7 +236,7 @@ def admin_login():
             user=con.execute("SELECT * FROM users WHERE username=?",(username,)).fetchone()
             env_admin_password=os.environ.get("ADMIN_PASSWORD","")
             valid=bool(user and user["role"]=="admin" and check_password_hash(user["password"],password))
-            if user and user["role"]=="admin" and user["username"]=="admin" and env_admin_password and secrets.compare_digest(password,env_admin_password):
+            if user and user["role"]=="admin" and user["username"]==os.environ.get("ADMIN_USERNAME","admin").strip() and env_admin_password and secrets.compare_digest(password,env_admin_password):
                 valid=True
                 con.execute("UPDATE users SET password=? WHERE id=?",(generate_password_hash(env_admin_password),user["id"]))
         if user and user["role"]=="admin" and valid:
