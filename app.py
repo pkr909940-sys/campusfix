@@ -21,6 +21,42 @@ os.makedirs(UPLOAD_DIR, exist_ok=True)
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret-before-deploying")
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
+
+@app.route("/manifest.webmanifest")
+def pwa_manifest():
+    return send_from_directory(os.path.join(APP_DIR, "static"), "manifest.webmanifest", mimetype="application/manifest+json")
+
+@app.route("/service-worker.js")
+def pwa_service_worker():
+    response = send_from_directory(os.path.join(APP_DIR, "static"), "service-worker.js", mimetype="application/javascript")
+    response.headers["Service-Worker-Allowed"] = "/"
+    response.headers["Cache-Control"] = "no-cache"
+    return response
+
+@app.after_request
+def add_pwa_tags(response):
+    if response.mimetype == "text/html":
+        html = response.get_data(as_text=True)
+        head = '<link rel="manifest" href="/manifest.webmanifest"><meta name="theme-color" content="#071b50"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="CampusFix AI"><link rel="icon" type="image/svg+xml" href="/static/campusfix-icon.svg"><link rel="apple-touch-icon" href="/static/campusfix-icon.svg">'
+        script = """<script>
+if ('serviceWorker' in navigator) { window.addEventListener('load', () => navigator.serviceWorker.register('/service-worker.js').catch(() => {})); }
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault(); installPrompt = event;
+  if (document.getElementById('campusfix-install-btn')) return;
+  const btn = document.createElement('button');
+  btn.id = 'campusfix-install-btn'; btn.type = 'button'; btn.textContent = 'Install CampusFix App';
+  btn.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:9999;background:#1769e8;color:white;border:0;border-radius:28px;padding:13px 18px;font-weight:700;box-shadow:0 5px 20px #0003;cursor:pointer';
+  btn.addEventListener('click', async () => { if (!installPrompt) return; installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; btn.remove(); });
+  document.body.appendChild(btn);
+});
+window.addEventListener('appinstalled', () => { const btn=document.getElementById('campusfix-install-btn'); if(btn) btn.remove(); });
+</script>"""
+        if "</head>" in html: html = html.replace("</head>", head + "</head>", 1)
+        if "</body>" in html: html = html.replace("</body>", script + "</body>", 1)
+        response.set_data(html)
+    return response
+
 ALLOWED = {"png", "jpg", "jpeg", "webp"}
 CAMPUS_LAT = 25.7605379
 CAMPUS_LON = 87.4672877
