@@ -1,4 +1,6 @@
 import os, sqlite3, secrets, csv, io, smtplib, re, base64
+import psycopg
+from psycopg.rows import dict_row
 import urllib.request as urlrequest
 import urllib.parse as urlparse
 from datetime import datetime
@@ -10,6 +12,9 @@ from werkzeug.utils import secure_filename
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(APP_DIR, "campusfix.db")
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 UPLOAD_DIR = os.path.join(APP_DIR, "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 
@@ -21,26 +26,56 @@ ALLOWED = {"png", "jpg", "jpeg", "webp"}
 CATEGORIES = ["Electrical", "Water", "Cleanliness", "Classroom", "Furniture", "Internet/IT", "Other"]
 STATUSES = ["Submitted", "In Progress", "Resolved", "Rejected"]
 
+class PostgresConnection:
+    """Small compatibility layer so existing parameterized queries work on PostgreSQL."""
+    def __init__(self, url):
+        self.connection = psycopg.connect(url, row_factory=dict_row)
+    def __enter__(self):
+        return self
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            if exc_type:
+                self.connection.rollback()
+            else:
+                self.connection.commit()
+        finally:
+            self.connection.close()
+        return False
+    def execute(self, sql, params=()):
+        return self.connection.execute(sql.replace("?", "%s"), params)
+
 def db():
+    if DATABASE_URL:
+        return PostgresConnection(DATABASE_URL)
     con = sqlite3.connect(DB_PATH)
     con.row_factory = sqlite3.Row
     return con
 
 def init_db():
     with db() as con:
-        con.execute("""CREATE TABLE IF NOT EXISTS users(
-            id INTEGER PRIMARY KEY, username TEXT UNIQUE, password TEXT, role TEXT)""")
-        con.execute("""CREATE TABLE IF NOT EXISTS complaints(
-            id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT, description TEXT,
-            category TEXT, priority TEXT, location TEXT, latitude TEXT, longitude TEXT,
-            photo TEXT, repair_photo TEXT, status TEXT DEFAULT 'Submitted',
-            staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id INTEGER)""")
-        # Safe migration for databases created before phone collection was added.
-        complaint_columns = [row["name"] for row in con.execute("PRAGMA table_info(complaints)").fetchall()]
+        if DATABASE_URL:
+            con.execute("""CREATE TABLE IF NOT EXISTS users(
+                id BIGSERIAL PRIMARY KEY, username TEXT UNIQUE, password TEXT, role TEXT)""")
+            con.execute("""CREATE TABLE IF NOT EXISTS complaints(
+                id BIGSERIAL PRIMARY KEY, user_id BIGINT, title TEXT, description TEXT,
+                category TEXT, priority TEXT, location TEXT, latitude TEXT, longitude TEXT,
+                photo TEXT, repair_photo TEXT, status TEXT DEFAULT 'Submitted',
+                staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id BIGINT)""")
+            complaint_columns = [row["column_name"] for row in con.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='complaints'").fetchall()]
+        else:
+            con.execute("""CREATE TABLE IF NOT EXISTS users(
+                id INTEGER PRIMARY KEY, username TEXT UNIQUE, password TEXT, role TEXT)""")
+            con.execute("""CREATE TABLE IF NOT EXISTS complaints(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT, description TEXT,
+                category TEXT, priority TEXT, location TEXT, latitude TEXT, longitude TEXT,
+                photo TEXT, repair_photo TEXT, status TEXT DEFAULT 'Submitted',
+                staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id INTEGER)""")
+            complaint_columns = [row["name"] for row in con.execute("PRAGMA table_info(complaints)").fetchall()]
         if "phone" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN phone TEXT")
         if "assigned_staff_id" not in complaint_columns:
-            con.execute("ALTER TABLE complaints ADD COLUMN assigned_staff_id INTEGER")
+            con.execute("ALTER TABLE complaints ADD COLUMN assigned_staff_id BIGINT" if DATABASE_URL else "ALTER TABLE complaints ADD COLUMN assigned_staff_id INTEGER")
         admin_username=os.environ.get("ADMIN_USERNAME","admin").strip()
         admin_password=os.environ.get("ADMIN_PASSWORD","ChangeMe123!")
         admin_user=con.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
@@ -203,7 +238,7 @@ def register():
                                 (username,generate_password_hash(password),"student"))
                 flash("Account created. Please log in.")
                 return redirect(url_for("login"))
-            except sqlite3.IntegrityError: flash("Username already exists.")
+            except (sqlite3.IntegrityError, psycopg.errors.UniqueViolation): flash("Username already exists.")
     return page("Register", """<div class="card"><h2>Create Student Account</h2><form method="post"><label>Username</label><input name="username" required minlength="3"><label>Password (8+ characters)</label><input name="password" type="password" required minlength="8"><button>Create account</button></form></div>""")
 
 @app.route("/login", methods=["GET","POST"])
@@ -349,8 +384,8 @@ def new_complaint():
             now=datetime.now().strftime("%Y-%m-%d %H:%M")
             with db() as con:
                 cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),request.form.get("latitude",""),request.form.get("longitude",""),photo,now,now,phone))
-                cid=cur.lastrowid
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),request.form.get("latitude",""),request.form.get("longitude",""),photo,now,now,phone))
+                cid=cur.fetchone()["id"]
             try: send_notification("New CampusFix complaint #"+str(cid),title+"\n"+desc)
             except Exception: pass
             sms_sent=send_sms(phone,"CampusFix: Your complaint #"+str(cid)+" has been submitted. We will SMS you when its status changes.")
