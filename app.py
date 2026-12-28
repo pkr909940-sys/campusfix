@@ -1,4 +1,4 @@
-import os, sqlite3, secrets, csv, io, smtplib, re, base64
+import os, sqlite3, secrets, csv, io, smtplib, re, base64, math
 import psycopg
 from psycopg.rows import dict_row
 import urllib.request as urlrequest
@@ -22,6 +22,17 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret-before-deploying")
 app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 ALLOWED = {"png", "jpg", "jpeg", "webp"}
+CAMPUS_LAT = 25.7605379
+CAMPUS_LON = 87.4672877
+CAMPUS_RADIUS_METERS = 250
+
+def campus_distance_m(lat, lon):
+    radius = 6371000
+    p1, p2 = math.radians(float(lat)), math.radians(CAMPUS_LAT)
+    dp = math.radians(CAMPUS_LAT - float(lat))
+    dl = math.radians(CAMPUS_LON - float(lon))
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * radius * math.asin(min(1, math.sqrt(a)))
 
 CATEGORIES = ["Electrical", "Water", "Cleanliness", "Classroom", "Furniture", "Internet/IT", "Other"]
 STATUSES = ["Submitted", "In Progress", "Resolved", "Rejected"]
@@ -76,6 +87,8 @@ def init_db():
             con.execute("ALTER TABLE complaints ADD COLUMN phone TEXT")
         if "roll_no" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN roll_no TEXT")
+        if "gps_verified" not in complaint_columns:
+            con.execute("ALTER TABLE complaints ADD COLUMN gps_verified TEXT DEFAULT 'Not verified'")
         if "assigned_staff_id" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN assigned_staff_id BIGINT" if DATABASE_URL else "ALTER TABLE complaints ADD COLUMN assigned_staff_id INTEGER")
         admin_username=os.environ.get("ADMIN_USERNAME","admin").strip()
@@ -386,10 +399,19 @@ def new_complaint():
             priority=request.form.get("priority","Medium")
             if priority not in ("Low","Medium","High"): priority="Medium"
             photo=save_image(request.files.get("photo"))
+            latitude=request.form.get("latitude","").strip()
+            longitude=request.form.get("longitude","").strip()
+            gps_verified="Not verified"
+            try:
+                if latitude and longitude:
+                    distance=campus_distance_m(latitude,longitude)
+                    gps_verified="Verified" if distance <= CAMPUS_RADIUS_METERS else "Outside campus"
+            except (TypeError, ValueError):
+                latitude=longitude=""
             now=datetime.now().strftime("%Y-%m-%d %H:%M")
             with db() as con:
-                cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone,roll_no)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),request.form.get("latitude",""),request.form.get("longitude",""),photo,now,now,phone,roll_no))
+                cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone,roll_no,gps_verified)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),latitude,longitude,photo,now,now,phone,roll_no,gps_verified))
                 cid=cur.fetchone()["id"]
             try: send_notification("New CampusFix complaint #"+str(cid),title+"\n"+desc)
             except Exception: pass
@@ -409,7 +431,7 @@ def new_complaint():
     <button type="button" onclick="getLocation()">Capture GPS location</button> <small id="gpsmsg">GPS is optional; browser permission required.</small>
     <label>Problem photo (JPG/PNG/WEBP, max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment">
     <button>Submit Complaint</button></form></div>
-    <script>function getLocation(){const m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS not supported';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured';},()=>m.textContent='Location permission denied or unavailable.');}</script>""").replace if False else page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data"><label>Roll Number</label><input name="roll_no" required minlength="2" maxlength="20" pattern="[A-Za-z0-9/-]{2,20}" placeholder="Enter your college roll number"><label>Problem title</label><input name="title" required><label>Description</label><textarea name="description" rows="4" required></textarea><label>Mobile number (10 digits)</label><input name="phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" minlength="10" placeholder="Enter your 10-digit mobile number" required><label><input type="checkbox" name="sms_consent" value="yes" required style="width:auto;margin-right:8px">I agree to receive SMS about this complaint and its status updates.</label><small>Your number will be used only for complaint-related updates.</small><label>Category</label><select name="category"><option value="">Auto Detect</option>{% for c in categories %}<option>{{c}}</option>{% endfor %}</select><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select><label>Campus location / building</label><input name="location"><input type="hidden" name="latitude" id="lat"><input type="hidden" name="longitude" id="lon"><button type="button" onclick="getLocation()">Capture GPS location</button> <small id="gpsmsg">GPS optional; browser permission required.</small><label>Problem photo (max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment"><button>Submit Complaint</button></form></div><script>function getLocation(){let m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS unavailable';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='GPS captured';},()=>m.textContent='GPS permission denied');}</script>""")
+    <script>function getLocation(){const m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS not supported';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured';},()=>m.textContent='Location permission denied or unavailable.');}</script>""").replace if False else page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data"><label>Roll Number</label><input name="roll_no" required minlength="2" maxlength="20" pattern="[A-Za-z0-9/-]{2,20}" placeholder="Enter your college roll number"><label>Problem title</label><input name="title" required><label>Description</label><textarea name="description" rows="4" required></textarea><label>Mobile number (10 digits)</label><input name="phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" minlength="10" placeholder="Enter your 10-digit mobile number" required><label><input type="checkbox" name="sms_consent" value="yes" required style="width:auto;margin-right:8px">I agree to receive SMS about this complaint and its status updates.</label><small>Your number will be used only for complaint-related updates.</small><label>Category</label><select name="category"><option value="">Auto Detect</option>{% for c in categories %}<option>{{c}}</option>{% endfor %}</select><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select><label>Campus location / building</label><input name="location"><input type="hidden" name="latitude" id="lat"><input type="hidden" name="longitude" id="lon"><button type="button" onclick="getLocation()">Verify Campus GPS</button> <small id="gpsmsg">Allow location. Campus radius: 250 metres. GPS is optional; complaints can still be submitted without verification.</small><label>Problem photo (max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment"><button>Submit Complaint</button></form></div><script>function getLocation(){let m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS unavailable';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured. Campus verification will be checked when you submit.';},()=>m.textContent='GPS permission denied. You can still submit without verification.',{enableHighAccuracy:true,timeout:15000,maximumAge:0});}</script>""")
 
 @app.route("/complaint/<int:cid>", methods=["GET","POST"])
 @login_required
@@ -430,7 +452,7 @@ def detail(cid):
                 send_sms(c["phone"],"CampusFix update: Complaint #"+str(cid)+" status is now "+status+". Log in to view details.")
             flash("Complaint updated.")
             return redirect(url_for("detail",cid=cid))
-    body="""<div class="card"><h2>Complaint #{{c.id}} — {{c.title}}</h2><p><b>Status:</b> <span class="pill">{{c.status}}</span> &nbsp; <b>Priority:</b> {{c.priority}}</p><p><b>Category:</b> {{c.category}}</p><p><b>Location:</b> {{c.location or 'Not provided'}}</p><p><b>Description:</b><br>{{c.description}}</p><p><b>Submitted by:</b> {{c.username}} | <b>Roll No.:</b> {{c.roll_no or 'Not provided'}} | {{c.created_at}}</p>{% if c.latitude and c.longitude %}<p>GPS: {{c.latitude}}, {{c.longitude}}</p>{% endif %}
+    body="""<div class="card"><h2>Complaint #{{c.id}} — {{c.title}}</h2><p><b>Status:</b> <span class="pill">{{c.status}}</span> &nbsp; <b>Priority:</b> {{c.priority}}</p><p><b>Category:</b> {{c.category}}</p><p><b>Location:</b> {{c.location or 'Not provided'}}</p><p><b>Description:</b><br>{{c.description}}</p><p><b>Submitted by:</b> {{c.username}} | <b>Roll No.:</b> {{c.roll_no or 'Not provided'}} | {{c.created_at}}</p><p><b>Campus GPS:</b> {{c.gps_verified or "Not verified"}}{% if c.latitude and c.longitude %} ({{c.latitude}}, {{c.longitude}}){% endif %}</p>
     {% if c.photo %}<p>Problem photo:<br><img class="preview" src="{{url_for('uploads',name=c.photo)}}"></p>{% endif %}
     {% if c.repair_photo %}<p>Repair photo:<br><img class="preview" src="{{url_for('uploads',name=c.repair_photo)}}"></p>{% endif %}
     {% if c.staff_note %}<p><b>Staff note:</b> {{c.staff_note}}</p>{% endif %}<p class="muted">Last updated: {{c.updated_at}}</p></div>
