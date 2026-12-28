@@ -6,7 +6,7 @@ import urllib.parse as urlparse
 from datetime import datetime
 from functools import wraps
 from email.message import EmailMessage
-from flask import Flask, request, redirect, url_for, session, flash, render_template, render_template_string, send_from_directory, Response
+from flask import Flask, request, redirect, url_for, session, flash, render_template, render_template_string, send_from_directory, Response, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 
@@ -91,6 +91,7 @@ def init_db():
             con.execute("ALTER TABLE complaints ADD COLUMN gps_verified TEXT DEFAULT 'Not verified'")
         if "assigned_staff_id" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN assigned_staff_id BIGINT" if DATABASE_URL else "ALTER TABLE complaints ADD COLUMN assigned_staff_id INTEGER")
+        con.execute("""CREATE TABLE IF NOT EXISTS staff_locations(staff_id BIGINT PRIMARY KEY, latitude TEXT, longitude TEXT, sharing INTEGER DEFAULT 0, updated_at TEXT)""")
         admin_username=os.environ.get("ADMIN_USERNAME","admin").strip()
         admin_password=os.environ.get("ADMIN_PASSWORD","ChangeMe123!")
         admin_user=con.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
@@ -228,7 +229,7 @@ body:has(.cf-dashboard){background:#edf3ff;color:#10224d}
 </style>
 """
 NAV = """<nav><div><b>CampusFix AI</b> <small style="color:#dbeafe">Report it • Prioritize it • Fix it</small></div>
-<div>{% if session.get('user_id') %}<a href="{{url_for('dashboard')}}">Dashboard</a>{% if session.get('role') == 'admin' %}<a href="{{url_for('admin_dashboard')}}">Admin Dashboard</a>{% endif %}<a href="{{url_for('new_complaint')}}">New Complaint</a>{% if session.get('role') in ['admin','staff'] %}<a href="{{url_for('export_csv')}}">Export CSV</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a><a href="{{url_for('register')}}">Register</a>{% endif %}</div></nav>"""
+<div>{% if session.get('user_id') %}<a href="{{url_for('dashboard')}}">Dashboard</a>{% if session.get('role') == 'admin' %}<a href="{{url_for('admin_dashboard')}}">Admin Dashboard</a><a href="{{url_for('admin_staff_tracking')}}">Staff Location</a>{% elif session.get('role') == 'staff' %}<a href="{{url_for('staff_location')}}">Share My Location</a>{% endif %}<a href="{{url_for('new_complaint')}}">New Complaint</a>{% if session.get('role') in ['admin','staff'] %}<a href="{{url_for('export_csv')}}">Export CSV</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a><a href="{{url_for('register')}}">Register</a>{% endif %}</div></nav>"""
 def page(title, body):
     return render_template_string("<!doctype html><title>"+title+"</title>"+STYLE+NAV+
         "<div class='wrap'>{% with msgs=get_flashed_messages() %}{% for m in msgs %}<div class='alert'>{{m}}</div>{% endfor %}{% endwith %}"+body+"</div>", categories=CATEGORIES, statuses=STATUSES)
@@ -513,6 +514,102 @@ def create_staff():
             flash("Staff account created.")
         except sqlite3.IntegrityError: flash("Username already exists.")
     return page("Create Staff", """<div class="card"><h2>Create Staff Login</h2><form method="post"><label>Username</label><input name="username" required><label>Password</label><input name="password" type="password" minlength="8" required><button>Create staff</button></form></div>""")
+
+
+@app.route("/staff/location")
+@login_required
+def staff_location():
+    if session.get("role") != "staff": return "Staff account required.", 403
+    body = """<div class="card"><h2>Staff Duty Location</h2>
+    <p>Location sharing केवल आपकी अनुमति से चलेगी। इसे ड्यूटी के समय चालू करें और काम के बाद बंद करें।</p>
+    <p id="loc-status">स्थिति: Sharing OFF</p>
+    <button type="button" onclick="startSharing()">Start Location Sharing</button>
+    <button type="button" style="background:#b42318" onclick="stopSharing()">Stop Sharing</button>
+    <p class="muted">Admin को केवल sharing चालू रहने पर latest location दिखेगी।</p></div>
+    <script>
+    let watchId=null;
+    function startSharing(){
+      if(!navigator.geolocation){document.getElementById('loc-status').textContent='GPS उपलब्ध नहीं है';return;}
+      if(watchId!==null)return;
+      document.getElementById('loc-status').textContent='GPS permission का इंतज़ार…';
+      watchId=navigator.geolocation.watchPosition(async p=>{
+        try{
+          const r=await fetch('/api/staff/location',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({latitude:p.coords.latitude,longitude:p.coords.longitude})});
+          if(!r.ok)throw new Error();
+          document.getElementById('loc-status').textContent='Sharing ON — Last update '+new Date().toLocaleTimeString();
+        }catch(e){document.getElementById('loc-status').textContent='Location save नहीं हुई; Internet जाँचें';}
+      },e=>{document.getElementById('loc-status').textContent='GPS permission/लोकेशन error: '+e.message;watchId=null;},{enableHighAccuracy:true,maximumAge:10000,timeout:20000});
+    }
+    async function stopSharing(){
+      if(watchId!==null)navigator.geolocation.clearWatch(watchId);
+      watchId=null;
+      await fetch('/api/staff/location/stop',{method:'POST'});
+      document.getElementById('loc-status').textContent='Sharing OFF';
+    }
+    </script>"""
+    return render_template_string(STYLE+NAV+"<div class='wrap'>"+body+"</div>")
+
+@app.route("/api/staff/location", methods=["POST"])
+@login_required
+def save_staff_location():
+    if session.get("role") != "staff": return jsonify({"error":"Staff only"}),403
+    data=request.get_json(silent=True) or {}
+    try:
+        lat=float(data.get("latitude")); lon=float(data.get("longitude"))
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180): raise ValueError()
+    except (TypeError,ValueError):
+        return jsonify({"error":"Invalid coordinates"}),400
+    now=datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with db() as con:
+        con.execute("""INSERT INTO staff_locations(staff_id,latitude,longitude,sharing,updated_at)
+          VALUES(?,?,?,?,?) ON CONFLICT(staff_id) DO UPDATE SET latitude=excluded.latitude,
+          longitude=excluded.longitude,sharing=1,updated_at=excluded.updated_at""",
+          (session["user_id"],str(lat),str(lon),1,now))
+    return jsonify({"ok":True})
+
+@app.route("/api/staff/location/stop", methods=["POST"])
+@login_required
+def stop_staff_location():
+    if session.get("role") != "staff": return jsonify({"error":"Staff only"}),403
+    with db() as con:
+        con.execute("""INSERT INTO staff_locations(staff_id,sharing,updated_at) VALUES(?,0,?)
+          ON CONFLICT(staff_id) DO UPDATE SET sharing=0,updated_at=excluded.updated_at""",
+          (session["user_id"],datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+    return jsonify({"ok":True})
+
+@app.route("/admin/staff-tracking")
+@login_required
+def admin_staff_tracking():
+    if session.get("role") != "admin": return "Admin only",403
+    body = """<div class="card"><h2>Staff Location Tracking</h2>
+    <p class="muted">यहाँ केवल उन Staff की location दिखेगी जिन्होंने स्वयं sharing चालू की है।</p>
+    <div id="staff-list">Loading…</div></div>
+    <script>
+    async function refreshStaff(){
+      const box=document.getElementById('staff-list');
+      try{
+        const r=await fetch('/api/admin/staff-locations'); if(!r.ok)throw new Error();
+        const d=await r.json();
+        if(!d.staff.length){box.textContent='कोई Staff account नहीं मिला।';return;}
+        box.innerHTML='<div style="overflow-x:auto"><table><tr><th>Staff</th><th>Status</th><th>Last update</th><th>Map</th></tr>'+
+          d.staff.map(x=>'<tr><td>'+safe(x.username)+'</td><td>'+(x.sharing?'Sharing ON':'OFF')+'</td><td>'+safe(x.updated_at||'—')+'</td><td>'+(x.sharing&&x.latitude&&x.longitude?'<a target="_blank" rel="noopener" href="https://www.google.com/maps?q='+encodeURIComponent(x.latitude+','+x.longitude)+'">Open Map</a>':'—')+'</td></tr>').join('')+'</table></div>';
+      }catch(e){box.textContent='Location list लोड नहीं हुई।';}
+    }
+    function safe(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+    refreshStaff();setInterval(refreshStaff,15000);
+    </script>"""
+    return render_template_string(STYLE+NAV+"<div class='wrap'>"+body+"</div>")
+
+@app.route("/api/admin/staff-locations")
+@login_required
+def get_staff_locations():
+    if session.get("role") != "admin": return jsonify({"error":"Admin only"}),403
+    with db() as con:
+        rows=con.execute("""SELECT u.username,l.latitude,l.longitude,l.sharing,l.updated_at
+          FROM users u LEFT JOIN staff_locations l ON l.staff_id=u.id
+          WHERE u.role='staff' ORDER BY u.username""").fetchall()
+    return jsonify({"staff":[dict(r) for r in rows]})
+
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT",5000)), debug=False)
