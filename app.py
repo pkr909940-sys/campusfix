@@ -184,6 +184,7 @@ def init_db():
         con.execute("""CREATE TABLE IF NOT EXISTS notifications(id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_url TEXT NOT NULL, created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_url TEXT NOT NULL, created_at TEXT NOT NULL)""")
         con.execute("""CREATE TABLE IF NOT EXISTS complaint_timeline(id BIGSERIAL PRIMARY KEY, complaint_id BIGINT NOT NULL, status TEXT NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS complaint_timeline(id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id INTEGER NOT NULL, status TEXT NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL)""")
         con.execute("""CREATE TABLE IF NOT EXISTS student_feedback(id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, complaint_id BIGINT, rating INTEGER NOT NULL, comments TEXT DEFAULT '', created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS student_feedback(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, complaint_id INTEGER, rating INTEGER NOT NULL, comments TEXT DEFAULT '', created_at TEXT NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS college_notices(id BIGSERIAL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, created_by BIGINT, created_at TEXT NOT NULL, updated_at TEXT)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS college_notices(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, body TEXT NOT NULL, created_by INTEGER, created_at TEXT NOT NULL, updated_at TEXT)""")
         admin_username=os.environ.get("ADMIN_USERNAME","admin").strip()
         admin_password=os.environ.get("ADMIN_PASSWORD","ChangeMe123!")
         admin_user=con.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
@@ -335,7 +336,7 @@ body:has(.cf-dashboard){background:#edf3ff;color:#10224d}
 </style>
 """
 NAV = """<nav><div><b>CampusFix AI</b> <small style="color:#dbeafe">Report it • Prioritize it • Fix it</small></div>
-<div>{% if session.get('user_id') %}<a href="{{url_for('dashboard')}}">Dashboard</a>{% if session.get('role') == 'admin' %}<a href="{{url_for('admin_dashboard')}}">Admin Dashboard</a><a href="{{url_for('admin_staff_tracking')}}">Staff Location</a><a href="{{url_for('advanced_admin_dashboard')}}">Advanced Dashboard</a>{% elif session.get('role') == 'staff' %}<a href="{{url_for('staff_work_panel')}}">Staff Work Panel</a><a href="{{url_for('staff_location')}}">Share My Location</a>{% endif %}<a href="{{url_for('new_complaint')}}">New Complaint</a><a href="{{url_for('qr_complaint')}}">QR Complaint</a><a href="{{url_for('feedback')}}">Feedback</a>{% if session.get('role') in ['admin','staff'] %}<a href="{{url_for('export_csv')}}">Export CSV</a><a href="{{url_for('export_excel')}}">Excel Report</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a><a href="{{url_for('register')}}">Register</a>{% endif %}</div></nav>"""
+<div>{% if session.get('user_id') %}<a href="{{url_for('dashboard')}}">Dashboard</a>{% if session.get('role') == 'admin' %}<a href="{{url_for('admin_dashboard')}}">Admin Dashboard</a><a href="{{url_for('admin_staff_tracking')}}">Staff Location</a><a href="{{url_for('advanced_admin_dashboard')}}">Advanced Dashboard</a><a href="{{url_for('manage_notices')}}">Manage Notices</a>{% elif session.get('role') == 'staff' %}<a href="{{url_for('staff_work_panel')}}">Staff Work Panel</a><a href="{{url_for('staff_location')}}">Share My Location</a>{% endif %}<a href="{{url_for('new_complaint')}}">New Complaint</a><a href="{{url_for('notice_board')}}">Notice Board</a><a href="{{url_for('advanced_search')}}">Search Complaints</a><a href="{{url_for('qr_complaint')}}">QR Complaint</a><a href="{{url_for('feedback')}}">Feedback</a>{% if session.get('role') in ['admin','staff'] %}<a href="{{url_for('export_csv')}}">Export CSV</a><a href="{{url_for('export_excel')}}">Excel Report</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a><a href="{{url_for('register')}}">Register</a>{% endif %}</div></nav>"""
 def page(title, body):
     return render_template_string("<!doctype html><title>"+title+"</title>"+STYLE+NAV+
         "<div class='wrap'>{% with msgs=get_flashed_messages() %}{% for m in msgs %}<div class='alert'>{{m}}</div>{% endfor %}{% endwith %}"+body+"</div>", categories=CATEGORIES, statuses=STATUSES)
@@ -819,6 +820,68 @@ def get_staff_locations():
           WHERE u.role='staff' ORDER BY u.username""").fetchall()
     return jsonify({"staff":[dict(r) for r in rows]})
 
+
+@app.route("/notices")
+@login_required
+def notice_board():
+    with db() as con:
+        notices=con.execute("SELECT n.id,n.title,n.body,n.created_at,n.updated_at,u.username AS author FROM college_notices n LEFT JOIN users u ON u.id=n.created_by ORDER BY n.id DESC LIMIT 100").fetchall()
+    body="""<div class="card"><h1>📢 College Notice Board</h1><p class="muted">कॉलेज के महत्वपूर्ण नोटिस और घोषणाएँ।</p>
+    {% if session.get('role')=='admin' %}<a class="btn" href="{{url_for('manage_notices')}}">+ नया नोटिस पोस्ट करें</a>{% endif %}
+    {% for n in notices %}<article style="border:1px solid #dce5f2;border-radius:12px;padding:16px;margin:14px 0"><h2>{{n.title}}</h2><p style="white-space:pre-wrap">{{n.body}}</p><small>Posted: {{n.created_at}}{% if n.author %} · {{n.author}}{% endif %}</small>
+    {% if session.get('role')=='admin' %}<div class="actions" style="margin-top:12px"><a class="btn" href="{{url_for('manage_notices',edit=n.id)}}">Edit</a><form method="post" action="{{url_for('delete_notice',nid=n.id)}}" onsubmit="return confirm('इस नोटिस को हटाएँ?')"><button style="background:#b42318">Delete</button></form></div>{% endif %}</article>
+    {% else %}<p>अभी कोई नोटिस पोस्ट नहीं किया गया है।</p>{% endfor %}</div>"""
+    return render_template_string(STYLE+NAV+"<div class='wrap'>"+body+"</div>",notices=notices)
+
+@app.route("/admin/notices", methods=["GET","POST"])
+@login_required
+def manage_notices():
+    if session.get("role")!="admin": return "Admin only",403
+    edit_id=request.args.get("edit",type=int)
+    if request.method=="POST":
+        title=request.form.get("title","").strip(); body=request.form.get("body","").strip(); nid=request.form.get("notice_id",type=int)
+        if not title or not body or len(title)>180 or len(body)>10000:
+            flash("Title और notice text भरें (title 180 और text 10000 अक्षर तक)।")
+        else:
+            now=datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            with db() as con:
+                if nid: con.execute("UPDATE college_notices SET title=?,body=?,updated_at=? WHERE id=?",(title,body,now,nid))
+                else: con.execute("INSERT INTO college_notices(title,body,created_by,created_at) VALUES(?,?,?,?)",(title,body,session["user_id"],now))
+            flash("Notice save हो गया।"); return redirect(url_for("notice_board"))
+    with db() as con: current=con.execute("SELECT * FROM college_notices WHERE id=?",(edit_id,)).fetchone() if edit_id else None
+    body="""<div class="card"><h1>{{'नोटिस अपडेट करें' if current else 'नया नोटिस पोस्ट करें'}}</h1><form method="post"><input type="hidden" name="notice_id" value="{{current.id if current else ''}}"><label>Notice Title</label><input name="title" maxlength="180" required value="{{current.title if current else ''}}"><label>Notice Details</label><textarea name="body" rows="8" maxlength="10000" required>{{current.body if current else ''}}</textarea><button>Save Notice</button> <a class="btn" href="{{url_for('notice_board')}}">Cancel</a></form></div>"""
+    return render_template_string(STYLE+NAV+"<div class='wrap'>"+body+"</div>",current=current)
+
+@app.route("/admin/notices/<int:nid>/delete",methods=["POST"])
+@login_required
+def delete_notice(nid):
+    if session.get("role")!="admin": return "Admin only",403
+    with db() as con: con.execute("DELETE FROM college_notices WHERE id=?",(nid,))
+    flash("Notice हटा दिया गया।"); return redirect(url_for("notice_board"))
+
+@app.route("/search")
+@login_required
+def advanced_search():
+    q=request.args.get("q","").strip()[:100]; status=request.args.get("status","All"); category=request.args.get("category","All")
+    if status not in ["All"]+STATUSES: status="All"
+    if category not in ["All"]+CATEGORIES: category="All"
+    clauses=[]; params=[]
+    if q:
+        if q.isdigit():
+            clauses.append("(CAST(c.id AS TEXT)=? OR c.roll_no LIKE ? OR c.title LIKE ? OR c.description LIKE ?)")
+            params.extend([q,"%"+q+"%","%"+q+"%","%"+q+"%"])
+        else:
+            clauses.append("(c.roll_no LIKE ? OR c.title LIKE ? OR c.description LIKE ? OR c.location LIKE ? OR c.branch LIKE ?)")
+            params.extend(["%"+q+"%"]*5)
+    if status!="All": clauses.append("c.status=?"); params.append(status)
+    if category!="All": clauses.append("c.category=?"); params.append(category)
+    if session.get("role")=="student": clauses.append("c.user_id=?"); params.append(session["user_id"])
+    elif session.get("role")=="staff": clauses.append("c.assigned_staff_id=?"); params.append(session["user_id"])
+    where=(" WHERE "+" AND ".join(clauses)) if clauses else ""
+    with db() as con:
+        rows=con.execute("SELECT c.id,c.title,c.category,c.priority,c.location,c.roll_no,c.branch,c.status,c.created_at FROM complaints c"+where+" ORDER BY c.id DESC LIMIT 200",tuple(params)).fetchall()
+    body="""<div class="card"><h1>🔎 Advanced Complaint Search</h1><form method="get"><label>Complaint ID / Roll Number / Title / Keyword / Branch / Location</label><input name="q" value="{{q}}" placeholder="जैसे 102, roll no या fan repair"><div class="grid"><div><label>Status</label><select name="status">{% for x in ['All']+statuses %}<option {% if x==status %}selected{% endif %}>{{x}}</option>{% endfor %}</select></div><div><label>Category</label><select name="category">{% for x in ['All']+categories %}<option {% if x==category %}selected{% endif %}>{{x}}</option>{% endfor %}</select></div></div><button>Search</button> <a class="btn" href="{{url_for('advanced_search')}}">Clear</a></form><p class="muted">{{rows|length}} result(s), maximum 200.</p><div style="overflow-x:auto"><table style="min-width:720px"><tr><th>ID</th><th>Complaint</th><th>Roll No</th><th>Branch</th><th>Category</th><th>Location</th><th>Status</th><th>Open</th></tr>{% for c in rows %}<tr><td>#{{c.id}}</td><td>{{c.title}}</td><td>{{c.roll_no or '—'}}</td><td>{{c.branch or '—'}}</td><td>{{c.category}}</td><td>{{c.location or '—'}}</td><td>{{c.status}}</td><td><a href="{{url_for('detail',cid=c.id)}}">View</a></td></tr>{% else %}<tr><td colspan="8">कोई शिकायत नहीं मिली।</td></tr>{% endfor %}</table></div></div>"""
+    return render_template_string(STYLE+NAV+"<div class='wrap'>"+body+"</div>",q=q,status=status,category=category,rows=rows,statuses=STATUSES,categories=CATEGORIES)
 
 
 @app.route("/qr-complaint")
