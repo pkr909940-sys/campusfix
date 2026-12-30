@@ -177,6 +177,9 @@ def init_db():
             con.execute("ALTER TABLE complaints ADD COLUMN gps_verified TEXT DEFAULT 'Not verified'")
         if "assigned_staff_id" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN assigned_staff_id BIGINT" if DATABASE_URL else "ALTER TABLE complaints ADD COLUMN assigned_staff_id INTEGER")
+        con.execute("""CREATE TABLE IF NOT EXISTS student_records(id BIGSERIAL PRIMARY KEY, roll_no TEXT NOT NULL UNIQUE, branch_code TEXT NOT NULL, branch_name TEXT NOT NULL, created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS student_records(id INTEGER PRIMARY KEY AUTOINCREMENT, roll_no TEXT NOT NULL UNIQUE, branch_code TEXT NOT NULL, branch_name TEXT NOT NULL, created_at TEXT NOT NULL)""")
+        if "branch_code" not in complaint_columns:
+            con.execute("ALTER TABLE complaints ADD COLUMN branch_code TEXT")
         con.execute("""CREATE TABLE IF NOT EXISTS staff_locations(staff_id BIGINT PRIMARY KEY, latitude TEXT, longitude TEXT, sharing INTEGER DEFAULT 0, updated_at TEXT)""")
         con.execute("""CREATE TABLE IF NOT EXISTS notifications(id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_url TEXT NOT NULL, created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_url TEXT NOT NULL, created_at TEXT NOT NULL)""")
         con.execute("""CREATE TABLE IF NOT EXISTS complaint_timeline(id BIGSERIAL PRIMARY KEY, complaint_id BIGINT NOT NULL, status TEXT NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS complaint_timeline(id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id INTEGER NOT NULL, status TEXT NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL)""")
@@ -446,7 +449,7 @@ def admin_dashboard():
     </style>
     <main class="mgmt">
     <header class="mgmt-head"><div><div style="font-size:12px;letter-spacing:1.5px;font-weight:800;color:#a9ccff">G.P. PURNEA · PRIVATE MANAGEMENT</div><h1>College Admin Dashboard</h1><p>Manage campus complaints, staff accounts and resolution progress.</p></div>
-    <nav class="mgmt-nav"><a href="{{url_for('create_staff')}}">＋ Create Staff</a><a href="{{url_for('export_csv')}}">↓ Export CSV</a><a href="{{url_for('export_excel')}}">↓ Excel Report</a><a href="{{url_for('export_excel')}}">↓ Excel Report</a><a href="{{url_for('advanced_admin_dashboard')}}">Advanced Dashboard</a><a href="{{url_for('logout')}}">Logout</a></nav></header>
+    <nav class="mgmt-nav"><a href="{{url_for('create_staff')}}">＋ Create Staff</a><a href="/admin/student-verification">Student Verification</a><a href="{{url_for('export_csv')}}">↓ Export CSV</a><a href="{{url_for('export_excel')}}">↓ Excel Report</a><a href="{{url_for('export_excel')}}">↓ Excel Report</a><a href="{{url_for('advanced_admin_dashboard')}}">Advanced Dashboard</a><a href="{{url_for('logout')}}">Logout</a></nav></header>
     <section class="mgmt-stats">
       <div class="mgmt-stat"><b>{{total}}</b><span>Total Complaints</span></div>
       <div class="mgmt-stat"><b>{{counts.get('Submitted',0)}}</b><span>New / Submitted</span></div>
@@ -512,7 +515,7 @@ def new_complaint():
             flash("Please enter title and description.")
         elif not re.fullmatch(r"[A-Za-z0-9/-]{2,20}",roll_no):
             flash("Please enter a valid roll number (2–20 letters/numbers).")
-        elif not branch or len(branch)>80:
+        elif not re.fullmatch(r"[A-Za-z0-9-]{2,12}",request.form.get("branch_code","").strip()):
             flash("Please enter your branch (maximum 80 characters).")
         elif not re.fullmatch(r"[6-9][0-9]{9}",phone):
             flash("Please enter a valid 10-digit Indian mobile number.")
@@ -526,9 +529,15 @@ def new_complaint():
             if priority not in ("Low","Medium","High"): priority="Medium"
             photo=save_image(request.files.get("photo"))
             now=datetime.now().strftime("%Y-%m-%d %H:%M")
+            branch_code=request.form.get("branch_code","").strip().upper()
+            roll_no=roll_no.upper()
             with db() as con:
-                cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone,roll_no,gps_verified,branch)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),latitude,longitude,photo,now,now,phone,roll_no,gps_verified,branch))
+                verified_student=con.execute("SELECT branch_code,branch_name FROM student_records WHERE roll_no=?",(roll_no,)).fetchone()
+                if not verified_student or verified_student["branch_code"] != branch_code:
+                    flash("Verification failed: Roll Number aur Branch Code match nahi karte. Admin se record add karwayein.")
+                    return redirect(url_for("new_complaint"))
+                branch=verified_student["branch_name"]
+                cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone,roll_no,gps_verified,branch,branch_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),latitude,longitude,photo,now,now,phone,roll_no,gps_verified,branch,branch_code))
                 cid=cur.fetchone()["id"]
                 con.execute("INSERT INTO complaint_timeline(complaint_id,status,note,created_at) VALUES(?,?,?,?)",(cid,"Submitted","शिकायत दर्ज की गई",now))
                 admins=con.execute("SELECT id FROM users WHERE role='admin'").fetchall()
@@ -552,7 +561,7 @@ def new_complaint():
     <button type="button" onclick="getLocation()">Capture GPS location</button> <small id="gpsmsg">GPS is optional; browser permission required.</small>
     <label>Problem photo (JPG/PNG/WEBP, max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment">
     <button>Submit Complaint</button></form></div>
-    <script>function getLocation(){const m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS not supported';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured';},()=>m.textContent='Location permission denied or unavailable.');}</script>""").replace if False else page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data"><label>Roll Number</label><input name="roll_no" required minlength="2" maxlength="20" pattern="[A-Za-z0-9/-]{2,20}" placeholder="Enter your college roll number"><label>Student Branch</label><input name="branch" required maxlength="80" placeholder="e.g. Electronics Engineering"><label>Problem title</label><input name="title" required><label>Description</label><textarea name="description" rows="4" required></textarea><label>Mobile number (10 digits)</label><input name="phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" minlength="10" placeholder="Enter your 10-digit mobile number" required><label><input type="checkbox" name="sms_consent" value="yes" required style="width:auto;margin-right:8px">I agree to receive SMS about this complaint and its status updates.</label><small>Your number will be used only for complaint-related updates.</small><label>Category</label><select name="category"><option value="">Auto Detect</option>{% for c in categories %}<option>{{c}}</option>{% endfor %}</select><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select><label>Campus location / building</label><input name="location"><input type="hidden" name="latitude" id="lat"><input type="hidden" name="longitude" id="lon"><button type="button" onclick="getLocation()">Verify Campus GPS</button> <small id="gpsmsg">Allow location. Mandatory: complaint tabhi submit hogi jab GPS G.P. Purnea campus ke 250 metres ke andar verify hoga.</small><label>Problem photo (max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment"><button>Submit Complaint</button></form></div><script>function getLocation(){let m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS unavailable';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='GPS captured. Campus ke 250 metres ke andar hone par hi complaint submit hogi.';},()=>m.textContent='GPS permission denied. Permission allow karke dobara try karein; bina GPS complaint submit nahi hogi.',{enableHighAccuracy:true,timeout:15000,maximumAge:0});}</script>""")
+    <script>function getLocation(){const m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS not supported';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured';},()=>m.textContent='Location permission denied or unavailable.');}</script>""").replace if False else page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data"><label>Roll Number</label><input name="roll_no" required minlength="2" maxlength="20" pattern="[A-Za-z0-9/-]{2,20}" placeholder="Enter your college roll number"><label>Branch Code</label><input name="branch_code" required maxlength="12" pattern="[A-Za-z0-9-]{2,12}" placeholder="e.g. ECE"><small>Roll Number aur Branch Code admin ke verified record se match hone chahiye.</small><label>Problem title</label><input name="title" required><label>Description</label><textarea name="description" rows="4" required></textarea><label>Mobile number (10 digits)</label><input name="phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" minlength="10" placeholder="Enter your 10-digit mobile number" required><label><input type="checkbox" name="sms_consent" value="yes" required style="width:auto;margin-right:8px">I agree to receive SMS about this complaint and its status updates.</label><small>Your number will be used only for complaint-related updates.</small><label>Category</label><select name="category"><option value="">Auto Detect</option>{% for c in categories %}<option>{{c}}</option>{% endfor %}</select><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select><label>Campus location / building</label><input name="location"><input type="hidden" name="latitude" id="lat"><input type="hidden" name="longitude" id="lon"><button type="button" onclick="getLocation()">Verify Campus GPS</button> <small id="gpsmsg">Allow location. Mandatory: complaint tabhi submit hogi jab GPS G.P. Purnea campus ke 250 metres ke andar verify hoga.</small><label>Problem photo (max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment"><button>Submit Complaint</button></form></div><script>function getLocation(){let m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS unavailable';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='GPS captured. Campus ke 250 metres ke andar hone par hi complaint submit hogi.';},()=>m.textContent='GPS permission denied. Permission allow karke dobara try karein; bina GPS complaint submit nahi hogi.',{enableHighAccuracy:true,timeout:15000,maximumAge:0});}</script>""")
 
 @app.route("/complaint/<int:cid>", methods=["GET","POST"])
 @login_required
@@ -598,6 +607,31 @@ def export_csv():
     out=io.StringIO(); w=csv.writer(out); w.writerow(rows[0].keys() if rows else ["id","title","description","category","priority","location","roll_no","branch","status","created_at","updated_at"])
     for r in rows: w.writerow(list(r))
     return Response(out.getvalue(),mimetype="text/csv",headers={"Content-Disposition":"attachment; filename=campusfix_reports.csv"})
+
+@app.route("/admin/student-verification", methods=["GET","POST"])
+@login_required
+def admin_student_verification():
+    if session.get("role") != "admin": return "Admin only", 403
+    if request.method == "POST":
+        action=request.form.get("action","save")
+        roll_no=request.form.get("roll_no","").strip().upper()
+        branch_code=request.form.get("branch_code","").strip().upper()
+        branch_name=request.form.get("branch_name","").strip()
+        if action == "delete":
+            with db() as con: con.execute("DELETE FROM student_records WHERE id=?", (request.form.get("record_id", type=int),))
+            flash("Student verification record deleted.")
+        elif not re.fullmatch(r"[A-Z0-9/-]{2,20}",roll_no) or not re.fullmatch(r"[A-Z0-9-]{2,12}",branch_code) or not branch_name or len(branch_name)>80:
+            flash("Valid Roll Number, Branch Code aur Branch Name enter karein.")
+        else:
+            with db() as con:
+                con.execute("INSERT INTO student_records(roll_no,branch_code,branch_name,created_at) VALUES(?,?,?,?) ON CONFLICT(roll_no) DO UPDATE SET branch_code=excluded.branch_code, branch_name=excluded.branch_name",(roll_no,branch_code,branch_name,datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+            flash("Student record saved.")
+        return redirect(url_for("admin_student_verification"))
+    with db() as con:
+        records=con.execute("SELECT id,roll_no,branch_code,branch_name,created_at FROM student_records ORDER BY roll_no LIMIT 1000").fetchall()
+        total=con.execute("SELECT COUNT(*) n FROM student_records").fetchone()["n"]
+    body="""<div class="card"><h1>Student Verification</h1><p>College records ke hisaab se Roll Number aur Branch Code add/update karein.</p><form method="post"><label>College Roll Number</label><input name="roll_no" required maxlength="20"><label>Branch Code</label><input name="branch_code" required maxlength="12" placeholder="e.g. ECE"><label>Branch Name</label><input name="branch_name" required maxlength="80"><button name="action" value="save">Save / Update Student</button></form><p><b>Total verified records:</b> {{total}}</p><div style="overflow-x:auto"><table><tr><th>Roll Number</th><th>Branch Code</th><th>Branch Name</th><th>Action</th></tr>{% for r in records %}<tr><td>{{r.roll_no}}</td><td>{{r.branch_code}}</td><td>{{r.branch_name}}</td><td><form method="post"><input type="hidden" name="record_id" value="{{r.id}}"><button name="action" value="delete">Delete</button></form></td></tr>{% else %}<tr><td colspan="4">No records added yet.</td></tr>{% endfor %}</table></div><p class="muted">Official college record se check karke hi student add karein.</p><a class="btn" href="/admin/dashboard">Back to Admin Dashboard</a></div>"""
+    return render_template_string(STYLE+NAV+"<div class=wrap>"+body+"</div>",records=records,total=total)
 
 @app.route("/admin/assign/<int:cid>", methods=["POST"])
 @login_required
