@@ -65,7 +65,43 @@ window.addEventListener('beforeinstallprompt', event => {
 window.addEventListener('appinstalled', () => { const btn=document.getElementById('campusfix-install-btn'); if(btn) btn.remove(); });
 </script>"""
         if "</head>" in html: html = html.replace("</head>", head + "</head>", 1)
-        if "</body>" in html: html = html.replace("</body>", script + "</body>", 1)
+        notify_script = """<script>
+(function(){
+  if(!document.body || document.getElementById('cf-notify-control')) return;
+  const key='cf-notify-cursor-session';
+  const btn=document.createElement('button'); btn.id='cf-notify-control'; btn.type='button';
+  btn.textContent='🔔 Enable notifications';
+  btn.style.cssText='position:fixed;left:14px;bottom:14px;z-index:9998;background:#10285b;color:#fff;border:0;border-radius:24px;padding:11px 15px;font-weight:700;box-shadow:0 4px 16px #0003;cursor:pointer';
+  document.body.appendChild(btn);
+  const toast=document.createElement('div'); toast.setAttribute('role','status');
+  toast.style.cssText='display:none;position:fixed;left:14px;bottom:66px;z-index:9999;max-width:min(360px,calc(100vw - 28px));background:#fff;color:#10224d;border:1px solid #cbd8ee;border-radius:12px;padding:13px 16px;box-shadow:0 8px 28px #0002;font:14px Arial';
+  document.body.appendChild(toast);
+  let cursor=localStorage.getItem(key);
+  async function poll(){
+    try{
+      if(cursor===null){const b=await fetch('/api/notifications?bootstrap=1',{cache:'no-store'});if(!b.ok)return;const d=await b.json();cursor=String(d.latest_id||0);localStorage.setItem(key,cursor);return;}
+      const r=await fetch('/api/notifications?after='+encodeURIComponent(cursor),{cache:'no-store'});
+      if(!r.ok)return;const d=await r.json();
+      for(const n of d.notifications||[]){
+        cursor=String(n.id);localStorage.setItem(key,cursor);
+        toast.textContent=n.title+' — '+n.body+' (खोलने के लिए क्लिक करें)';
+        toast.style.display='block';toast.onclick=()=>location.href=n.target_url;
+        if('Notification' in window && Notification.permission==='granted'){try{new Notification(n.title,{body:n.body,icon:'/pwa-icon-192.png'}).onclick=()=>location.href=n.target_url;}catch(e){}}
+        setTimeout(()=>{toast.style.display='none';},9000);
+      }
+    }catch(e){}
+  }
+  btn.addEventListener('click',async()=>{
+    if(!('Notification' in window)){btn.textContent='Browser notification supported नहीं';return;}
+    const p=await Notification.requestPermission();
+    btn.textContent=p==='granted'?'🔔 Notifications ON':(p==='denied'?'Notifications blocked':'Notifications अनुमति नहीं मिली');
+    if(p==='granted')poll();
+  });
+  poll();setInterval(poll,15000);
+  if('Notification' in window && Notification.permission==='granted')btn.textContent='🔔 Notifications ON';
+})();
+</script>""";
+        if "</body>" in html: html = html.replace("</body>", script + notify_script + "</body>", 1)
         response.set_data(html)
     return response
 
@@ -140,6 +176,7 @@ def init_db():
         if "assigned_staff_id" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN assigned_staff_id BIGINT" if DATABASE_URL else "ALTER TABLE complaints ADD COLUMN assigned_staff_id INTEGER")
         con.execute("""CREATE TABLE IF NOT EXISTS staff_locations(staff_id BIGINT PRIMARY KEY, latitude TEXT, longitude TEXT, sharing INTEGER DEFAULT 0, updated_at TEXT)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS notifications(id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_url TEXT NOT NULL, created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_url TEXT NOT NULL, created_at TEXT NOT NULL)""")
         admin_username=os.environ.get("ADMIN_USERNAME","admin").strip()
         admin_password=os.environ.get("ADMIN_PASSWORD","ChangeMe123!")
         admin_user=con.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
@@ -159,6 +196,20 @@ def login_required(fn):
             return redirect(url_for("login"))
         return fn(*a, **kw)
     return wrapper
+
+@app.route("/api/notifications")
+@login_required
+def api_notifications():
+    try:
+        after_id = max(0, int(request.args.get("after", "0")))
+    except (TypeError, ValueError):
+        after_id = 0
+    with db() as con:
+        latest = con.execute("SELECT COALESCE(MAX(id),0) AS n FROM notifications WHERE user_id=?", (session["user_id"],)).fetchone()["n"]
+        if request.args.get("bootstrap") == "1":
+            return jsonify({"latest_id": latest, "notifications": []})
+        rows = con.execute("SELECT id,title,body,target_url,created_at FROM notifications WHERE user_id=? AND id>? ORDER BY id ASC LIMIT 25", (session["user_id"], after_id)).fetchall()
+    return jsonify({"latest_id": latest, "notifications": [dict(row) for row in rows]})
 
 def staff_required(fn):
     @wraps(fn)
@@ -472,6 +523,9 @@ def new_complaint():
                 cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone,roll_no,gps_verified)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),latitude,longitude,photo,now,now,phone,roll_no,gps_verified))
                 cid=cur.fetchone()["id"]
+                admins=con.execute("SELECT id FROM users WHERE role='admin'").fetchall()
+                for admin in admins:
+                    con.execute("INSERT INTO notifications(user_id,title,body,target_url,created_at) VALUES(?,?,?,?,?)", (admin["id"],"नई शिकायत #"+str(cid),title,"/admin/dashboard",datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
             try: send_notification("New CampusFix complaint #"+str(cid),title+"\n"+desc)
             except Exception: pass
             sms_sent=send_sms(phone,"CampusFix: Your complaint #"+str(cid)+" has been submitted. We will SMS you when its status changes.")
@@ -507,6 +561,9 @@ def detail(cid):
             note=request.form.get("staff_note","")
             con.execute("UPDATE complaints SET status=?,staff_note=?,repair_photo=COALESCE(?,repair_photo),updated_at=? WHERE id=?",
                         (status,note,repair,datetime.now().strftime("%Y-%m-%d %H:%M"),cid))
+            if status != c["status"]:
+                con.execute("INSERT INTO notifications(user_id,title,body,target_url,created_at) VALUES(?,?,?,?,?)",
+                    (c["user_id"],"शिकायत का स्टेटस बदला", "Complaint #"+str(cid)+" का नया स्टेटस: "+status, "/complaint/"+str(cid), datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
             if status != c["status"] and c["phone"]:
                 send_sms(c["phone"],"CampusFix update: Complaint #"+str(cid)+" status is now "+status+". Log in to view details.")
             flash("Complaint updated.")
@@ -547,6 +604,8 @@ def assign_complaint(cid):
                 flash("Please select a valid staff account.")
                 return redirect(url_for("admin_dashboard"))
         con.execute("UPDATE complaints SET assigned_staff_id=? WHERE id=?",(int(staff_id) if staff_id else None,cid))
+        if staff_id:
+            con.execute("INSERT INTO notifications(user_id,title,body,target_url,created_at) VALUES(?,?,?,?,?)", (int(staff_id),"नई शिकायत असाइन हुई", "Complaint #"+str(cid)+" आपको असाइन की गई है।", "/dashboard", datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
     flash("Complaint assignment updated.")
     return redirect(url_for("admin_dashboard"))
 
