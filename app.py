@@ -155,7 +155,7 @@ def init_db():
                 id BIGSERIAL PRIMARY KEY, user_id BIGINT, title TEXT, description TEXT,
                 category TEXT, priority TEXT, location TEXT, latitude TEXT, longitude TEXT,
                 photo TEXT, repair_photo TEXT, roll_no TEXT, status TEXT DEFAULT 'Submitted',
-                staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id BIGINT)""")
+                staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id BIGINT, branch TEXT)""")
             complaint_columns = [row["column_name"] for row in con.execute(
                 "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='complaints'").fetchall()]
         else:
@@ -165,10 +165,12 @@ def init_db():
                 id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT, description TEXT,
                 category TEXT, priority TEXT, location TEXT, latitude TEXT, longitude TEXT,
                 photo TEXT, repair_photo TEXT, roll_no TEXT, status TEXT DEFAULT 'Submitted',
-                staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id INTEGER)""")
+                staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id INTEGER, branch TEXT)""")
             complaint_columns = [row["name"] for row in con.execute("PRAGMA table_info(complaints)").fetchall()]
         if "phone" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN phone TEXT")
+        if "branch" not in complaint_columns:
+            con.execute("ALTER TABLE complaints ADD COLUMN branch TEXT")
         if "roll_no" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN roll_no TEXT")
         if "gps_verified" not in complaint_columns:
@@ -455,7 +457,7 @@ def admin_dashboard():
     </section>
     <section class="mgmt-panel"><h2>All Campus Complaints</h2>
     <form class="mgmt-filter" method="get"><label for="status">Filter by status</label><select id="status" name="status">{% for st in ['All']+statuses %}<option value="{{st}}" {% if st==selected_status %}selected{% endif %}>{{st}}</option>{% endfor %}</select><button type="submit">Apply Filter</button><a href="{{url_for('admin_dashboard')}}">Clear</a></form>
-    <div class="mgmt-table">{% if rows %}<table><thead><tr><th>ID</th><th>Student</th><th>Roll No.</th><th>Complaint</th><th>Category</th><th>Priority</th><th>Location</th><th>Status</th><th>Assigned Staff</th><th>Updated</th><th>Action</th></tr></thead><tbody>{% for c in rows %}<tr><td>#{{c.id}}</td><td>{{c.username}}</td><td>{{c.roll_no or '—'}}</td><td>{{c.title}}</td><td>{{c.category}}</td><td>{{c.priority}}</td><td>{{c.location or '—'}}</td><td><span class="mgmt-pill">{{c.status}}</span></td><td><form method="post" action="{{url_for('assign_complaint',cid=c.id)}}"><select name="staff_id" aria-label="Assign staff"><option value="">Unassigned</option>{% for st in staff_rows %}<option value="{{st.id}}" {% if c.assigned_staff_id==st.id %}selected{% endif %}>{{st.username}}</option>{% endfor %}</select><button type="submit">Assign</button></form></td><td>{{c.updated_at or c.created_at}}</td><td><a href="{{url_for('detail',cid=c.id)}}">Review / Update</a> · <a href="{{url_for('complaint_timeline',cid=c.id)}}">Timeline</a></td></tr>{% endfor %}</tbody></table>{% else %}<p>No complaints in this view.</p>{% endif %}</div>
+    <div class="mgmt-table">{% if rows %}<table><thead><tr><th>ID</th><th>Student</th><th>Roll No.</th><th>Branch</th><th>Complaint</th><th>Category</th><th>Priority</th><th>Location</th><th>Status</th><th>Assigned Staff</th><th>Updated</th><th>Action</th></tr></thead><tbody>{% for c in rows %}<tr><td>#{{c.id}}</td><td>{{c.username}}</td><td>{{c.roll_no or '—'}}</td><td>{{c.branch or '—'}}</td><td>{{c.title}}</td><td>{{c.category}}</td><td>{{c.priority}}</td><td>{{c.location or '—'}}</td><td><span class="mgmt-pill">{{c.status}}</span></td><td><form method="post" action="{{url_for('assign_complaint',cid=c.id)}}"><select name="staff_id" aria-label="Assign staff"><option value="">Unassigned</option>{% for st in staff_rows %}<option value="{{st.id}}" {% if c.assigned_staff_id==st.id %}selected{% endif %}>{{st.username}}</option>{% endfor %}</select><button type="submit">Assign</button></form></td><td>{{c.updated_at or c.created_at}}</td><td><a href="{{url_for('detail',cid=c.id)}}">Review / Update</a> · <a href="{{url_for('complaint_timeline',cid=c.id)}}">Timeline</a></td></tr>{% endfor %}</tbody></table>{% else %}<p>No complaints in this view.</p>{% endif %}</div>
     <p class="muted" style="margin-top:14px">For privacy, this management area is visible only to the college admin account. Staff can update assigned complaint progress after signing in.</p>
     </section></main>"""
     return render_template_string(STYLE+NAV+body,rows=rows,total=total,counts=counts,student_count=student_count,staff_count=staff_count,staff_rows=staff_rows,selected_status=selected_status,statuses=STATUSES)
@@ -494,6 +496,7 @@ def new_complaint():
     if request.method=="POST":
         title=request.form.get("title","").strip(); desc=request.form.get("description","").strip()
         roll_no=request.form.get("roll_no","").strip()
+        branch=request.form.get("branch","").strip()
         phone=re.sub(r"\D","",request.form.get("phone",""))
         sms_consent=request.form.get("sms_consent")=="yes"
         latitude=request.form.get("latitude","").strip()
@@ -509,6 +512,8 @@ def new_complaint():
             flash("Please enter title and description.")
         elif not re.fullmatch(r"[A-Za-z0-9/-]{2,20}",roll_no):
             flash("Please enter a valid roll number (2–20 letters/numbers).")
+        elif not branch or len(branch)>80:
+            flash("Please enter your branch (maximum 80 characters).")
         elif not re.fullmatch(r"[6-9][0-9]{9}",phone):
             flash("Please enter a valid 10-digit Indian mobile number.")
         elif not sms_consent:
@@ -522,8 +527,8 @@ def new_complaint():
             photo=save_image(request.files.get("photo"))
             now=datetime.now().strftime("%Y-%m-%d %H:%M")
             with db() as con:
-                cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone,roll_no,gps_verified)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),latitude,longitude,photo,now,now,phone,roll_no,gps_verified))
+                cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone,roll_no,gps_verified,branch)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),latitude,longitude,photo,now,now,phone,roll_no,gps_verified,branch))
                 cid=cur.fetchone()["id"]
                 con.execute("INSERT INTO complaint_timeline(complaint_id,status,note,created_at) VALUES(?,?,?,?)",(cid,"Submitted","शिकायत दर्ज की गई",now))
                 admins=con.execute("SELECT id FROM users WHERE role='admin'").fetchall()
@@ -547,7 +552,7 @@ def new_complaint():
     <button type="button" onclick="getLocation()">Capture GPS location</button> <small id="gpsmsg">GPS is optional; browser permission required.</small>
     <label>Problem photo (JPG/PNG/WEBP, max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment">
     <button>Submit Complaint</button></form></div>
-    <script>function getLocation(){const m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS not supported';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured';},()=>m.textContent='Location permission denied or unavailable.');}</script>""").replace if False else page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data"><label>Roll Number</label><input name="roll_no" required minlength="2" maxlength="20" pattern="[A-Za-z0-9/-]{2,20}" placeholder="Enter your college roll number"><label>Problem title</label><input name="title" required><label>Description</label><textarea name="description" rows="4" required></textarea><label>Mobile number (10 digits)</label><input name="phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" minlength="10" placeholder="Enter your 10-digit mobile number" required><label><input type="checkbox" name="sms_consent" value="yes" required style="width:auto;margin-right:8px">I agree to receive SMS about this complaint and its status updates.</label><small>Your number will be used only for complaint-related updates.</small><label>Category</label><select name="category"><option value="">Auto Detect</option>{% for c in categories %}<option>{{c}}</option>{% endfor %}</select><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select><label>Campus location / building</label><input name="location"><input type="hidden" name="latitude" id="lat"><input type="hidden" name="longitude" id="lon"><button type="button" onclick="getLocation()">Verify Campus GPS</button> <small id="gpsmsg">Allow location. Mandatory: complaint tabhi submit hogi jab GPS G.P. Purnea campus ke 250 metres ke andar verify hoga.</small><label>Problem photo (max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment"><button>Submit Complaint</button></form></div><script>function getLocation(){let m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS unavailable';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='GPS captured. Campus ke 250 metres ke andar hone par hi complaint submit hogi.';},()=>m.textContent='GPS permission denied. Permission allow karke dobara try karein; bina GPS complaint submit nahi hogi.',{enableHighAccuracy:true,timeout:15000,maximumAge:0});}</script>""")
+    <script>function getLocation(){const m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS not supported';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='Location captured';},()=>m.textContent='Location permission denied or unavailable.');}</script>""").replace if False else page("New Complaint", """<div class="card"><h2>Submit a Complaint</h2><form method="post" enctype="multipart/form-data"><label>Roll Number</label><input name="roll_no" required minlength="2" maxlength="20" pattern="[A-Za-z0-9/-]{2,20}" placeholder="Enter your college roll number"><label>Student Branch</label><input name="branch" required maxlength="80" placeholder="e.g. Electronics Engineering"><label>Problem title</label><input name="title" required><label>Description</label><textarea name="description" rows="4" required></textarea><label>Mobile number (10 digits)</label><input name="phone" type="tel" inputmode="numeric" pattern="[6-9][0-9]{9}" maxlength="10" minlength="10" placeholder="Enter your 10-digit mobile number" required><label><input type="checkbox" name="sms_consent" value="yes" required style="width:auto;margin-right:8px">I agree to receive SMS about this complaint and its status updates.</label><small>Your number will be used only for complaint-related updates.</small><label>Category</label><select name="category"><option value="">Auto Detect</option>{% for c in categories %}<option>{{c}}</option>{% endfor %}</select><label>Priority</label><select name="priority"><option>Low</option><option selected>Medium</option><option>High</option></select><label>Campus location / building</label><input name="location"><input type="hidden" name="latitude" id="lat"><input type="hidden" name="longitude" id="lon"><button type="button" onclick="getLocation()">Verify Campus GPS</button> <small id="gpsmsg">Allow location. Mandatory: complaint tabhi submit hogi jab GPS G.P. Purnea campus ke 250 metres ke andar verify hoga.</small><label>Problem photo (max 8 MB)</label><input type="file" name="photo" accept="image/*" capture="environment"><button>Submit Complaint</button></form></div><script>function getLocation(){let m=document.getElementById('gpsmsg');if(!navigator.geolocation){m.textContent='GPS unavailable';return;}navigator.geolocation.getCurrentPosition(p=>{document.getElementById('lat').value=p.coords.latitude;document.getElementById('lon').value=p.coords.longitude;m.textContent='GPS captured. Campus ke 250 metres ke andar hone par hi complaint submit hogi.';},()=>m.textContent='GPS permission denied. Permission allow karke dobara try karein; bina GPS complaint submit nahi hogi.',{enableHighAccuracy:true,timeout:15000,maximumAge:0});}</script>""")
 
 @app.route("/complaint/<int:cid>", methods=["GET","POST"])
 @login_required
@@ -573,7 +578,7 @@ def detail(cid):
                 send_sms(c["phone"],"CampusFix update: Complaint #"+str(cid)+" status is now "+status+". Log in to view details.")
             flash("Complaint updated.")
             return redirect(url_for("detail",cid=cid))
-    body="""<div class="card"><h2>Complaint #{{c.id}} — {{c.title}}</h2><p><b>Status:</b> <span class="pill">{{c.status}}</span> &nbsp; <b>Priority:</b> {{c.priority}}</p><p><b>Category:</b> {{c.category}}</p><p><b>Location:</b> {{c.location or 'Not provided'}}</p><p><b>Description:</b><br>{{c.description}}</p><p><b>Submitted by:</b> {{c.username}} | <b>Roll No.:</b> {{c.roll_no or 'Not provided'}} | {{c.created_at}}</p><p><b>Campus GPS:</b> {{c.gps_verified or "Not verified"}}{% if c.latitude and c.longitude %} ({{c.latitude}}, {{c.longitude}}){% endif %}</p>
+    body="""<div class="card"><h2>Complaint #{{c.id}} — {{c.title}}</h2><p><b>Status:</b> <span class="pill">{{c.status}}</span> &nbsp; <b>Priority:</b> {{c.priority}}</p><p><b>Category:</b> {{c.category}}</p><p><b>Location:</b> {{c.location or 'Not provided'}}</p><p><b>Description:</b><br>{{c.description}}</p><p><b>Submitted by:</b> {{c.username}} | <b>Roll No.:</b> {{c.roll_no or 'Not provided'}} | <b>Branch:</b> {{c.branch or 'Not provided'}} | {{c.created_at}}</p><p><b>Campus GPS:</b> {{c.gps_verified or "Not verified"}}{% if c.latitude and c.longitude %} ({{c.latitude}}, {{c.longitude}}){% endif %}</p>
     {% if c.photo %}<p>Problem photo:<br><img class="preview" src="{{url_for('uploads',name=c.photo)}}"></p>{% endif %}
     {% if c.repair_photo %}<p>Repair photo:<br><img class="preview" src="{{url_for('uploads',name=c.repair_photo)}}"></p>{% endif %}
     {% if c.staff_note %}<p><b>Staff note:</b> {{c.staff_note}}</p>{% endif %}<p class="muted">Last updated: {{c.updated_at}}</p></div>
@@ -589,8 +594,8 @@ def uploads(name):
 @login_required
 @staff_required
 def export_csv():
-    with db() as con: rows=con.execute("SELECT id,title,description,category,priority,location,roll_no,status,created_at,updated_at FROM complaints ORDER BY id DESC").fetchall()
-    out=io.StringIO(); w=csv.writer(out); w.writerow(rows[0].keys() if rows else ["id","title","description","category","priority","location","roll_no","status","created_at","updated_at"])
+    with db() as con: rows=con.execute("SELECT id,title,description,category,priority,location,roll_no,branch,status,created_at,updated_at FROM complaints ORDER BY id DESC").fetchall()
+    out=io.StringIO(); w=csv.writer(out); w.writerow(rows[0].keys() if rows else ["id","title","description","category","priority","location","roll_no","branch","status","created_at","updated_at"])
     for r in rows: w.writerow(list(r))
     return Response(out.getvalue(),mimetype="text/csv",headers={"Content-Disposition":"attachment; filename=campusfix_reports.csv"})
 
@@ -840,13 +845,13 @@ def export_excel():
     from openpyxl import Workbook
     from openpyxl.styles import Font, PatternFill
     with db() as con:
-        rows=con.execute("SELECT id,title,description,category,priority,location,roll_no,status,created_at,updated_at FROM complaints ORDER BY id DESC").fetchall()
+        rows=con.execute("SELECT id,title,description,category,priority,location,roll_no,branch,status,created_at,updated_at FROM complaints ORDER BY id DESC").fetchall()
         feedback_rows=con.execute("SELECT complaint_id,rating,comments,created_at FROM student_feedback ORDER BY id DESC").fetchall()
     wb=Workbook(); ws=wb.active; ws.title="Complaints"
-    ws.append(["ID","Title","Description","Category","Priority","Location","Roll No","Status","Created","Updated"])
+    ws.append(["ID","Title","Description","Category","Priority","Location","Roll No","Branch","Status","Created","Updated"])
     for cell in ws[1]:
         cell.font=Font(bold=True,color="FFFFFF"); cell.fill=PatternFill("solid",fgColor="123D83")
-    for row in rows: ws.append([row[k] for k in ["id","title","description","category","priority","location","roll_no","status","created_at","updated_at"]])
+    for row in rows: ws.append([row[k] for k in ["id","title","description","category","priority","location","roll_no","branch","status","created_at","updated_at"]])
     ws2=wb.create_sheet("Feedback"); ws2.append(["Complaint ID","Rating","Comments","Created"])
     for row in feedback_rows: ws2.append([row[k] for k in ["complaint_id","rating","comments","created_at"]])
     for sheet in wb.worksheets:
