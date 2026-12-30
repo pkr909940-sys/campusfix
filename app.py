@@ -1,4 +1,4 @@
-import os, sqlite3, secrets, csv, io, smtplib, re, base64, math
+import os, sqlite3, secrets, csv, io, smtplib, re, base64, math, json
 import psycopg
 from psycopg.rows import dict_row
 import urllib.request as urlrequest
@@ -155,7 +155,7 @@ def init_db():
                 id BIGSERIAL PRIMARY KEY, user_id BIGINT, title TEXT, description TEXT,
                 category TEXT, priority TEXT, location TEXT, latitude TEXT, longitude TEXT,
                 photo TEXT, repair_photo TEXT, roll_no TEXT, status TEXT DEFAULT 'Submitted',
-                staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id BIGINT, branch TEXT)""")
+                staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id BIGINT, branch TEXT, due_at TEXT)""")
             complaint_columns = [row["column_name"] for row in con.execute(
                 "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='complaints'").fetchall()]
         else:
@@ -165,7 +165,7 @@ def init_db():
                 id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT, description TEXT,
                 category TEXT, priority TEXT, location TEXT, latitude TEXT, longitude TEXT,
                 photo TEXT, repair_photo TEXT, roll_no TEXT, status TEXT DEFAULT 'Submitted',
-                staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id INTEGER, branch TEXT)""")
+                staff_note TEXT DEFAULT '', created_at TEXT, updated_at TEXT, phone TEXT, assigned_staff_id INTEGER, branch TEXT, due_at TEXT)""")
             complaint_columns = [row["name"] for row in con.execute("PRAGMA table_info(complaints)").fetchall()]
         if "phone" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN phone TEXT")
@@ -180,6 +180,8 @@ def init_db():
         con.execute("""CREATE TABLE IF NOT EXISTS student_records(id BIGSERIAL PRIMARY KEY, roll_no TEXT NOT NULL UNIQUE, branch_code TEXT NOT NULL, branch_name TEXT NOT NULL, created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS student_records(id INTEGER PRIMARY KEY AUTOINCREMENT, roll_no TEXT NOT NULL UNIQUE, branch_code TEXT NOT NULL, branch_name TEXT NOT NULL, created_at TEXT NOT NULL)""")
         if "branch_code" not in complaint_columns:
             con.execute("ALTER TABLE complaints ADD COLUMN branch_code TEXT")
+        if "due_at" not in complaint_columns:
+            con.execute("ALTER TABLE complaints ADD COLUMN due_at TEXT")
         con.execute("""CREATE TABLE IF NOT EXISTS staff_locations(staff_id BIGINT PRIMARY KEY, latitude TEXT, longitude TEXT, sharing INTEGER DEFAULT 0, updated_at TEXT)""")
         con.execute("""CREATE TABLE IF NOT EXISTS notifications(id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_url TEXT NOT NULL, created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_url TEXT NOT NULL, created_at TEXT NOT NULL)""")
         con.execute("""CREATE TABLE IF NOT EXISTS complaint_timeline(id BIGSERIAL PRIMARY KEY, complaint_id BIGINT NOT NULL, status TEXT NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS complaint_timeline(id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id INTEGER NOT NULL, status TEXT NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL)""")
@@ -336,7 +338,7 @@ body:has(.cf-dashboard){background:#edf3ff;color:#10224d}
 </style>
 """
 NAV = """<nav><div><b>CampusFix AI</b> <small style="color:#dbeafe">Report it • Prioritize it • Fix it</small></div>
-<div>{% if session.get('user_id') %}<a href="{{url_for('dashboard')}}">Dashboard</a>{% if session.get('role') == 'admin' %}<a href="{{url_for('admin_dashboard')}}">Admin Dashboard</a><a href="{{url_for('admin_staff_tracking')}}">Staff Location</a><a href="{{url_for('advanced_admin_dashboard')}}">Advanced Dashboard</a><a href="{{url_for('manage_notices')}}">Manage Notices</a>{% elif session.get('role') == 'staff' %}<a href="{{url_for('staff_work_panel')}}">Staff Work Panel</a><a href="{{url_for('staff_location')}}">Share My Location</a>{% endif %}<a href="{{url_for('new_complaint')}}">New Complaint</a><a href="{{url_for('notice_board')}}">Notice Board</a><a href="{{url_for('advanced_search')}}">Search Complaints</a><a href="{{url_for('qr_complaint')}}">QR Complaint</a><a href="{{url_for('feedback')}}">Feedback</a>{% if session.get('role') in ['admin','staff'] %}<a href="{{url_for('export_csv')}}">Export CSV</a><a href="{{url_for('export_excel')}}">Excel Report</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a><a href="{{url_for('register')}}">Register</a>{% endif %}</div></nav>"""
+<div>{% if session.get('user_id') %}<a href="{{url_for('dashboard')}}">Dashboard</a><a href="{{url_for('set_language',lang='hi' if session.get('lang')!='hi' else 'en')}}">{{'English' if session.get('lang')=='hi' else 'हिंदी'}}</a>{% if session.get('role') == 'admin' %}<a href="{{url_for('admin_dashboard')}}">Admin Dashboard</a><a href="{{url_for('admin_staff_tracking')}}">Staff Location</a><a href="{{url_for('advanced_admin_dashboard')}}">Advanced Dashboard</a><a href="{{url_for('manage_notices')}}">Manage Notices</a>{% elif session.get('role') == 'staff' %}<a href="{{url_for('staff_work_panel')}}">Staff Work Panel</a><a href="{{url_for('staff_location')}}">Share My Location</a>{% endif %}<a href="{{url_for('new_complaint')}}">New Complaint</a><a href="{{url_for('notice_board')}}">Notice Board</a><a href="{{url_for('advanced_search')}}">Search Complaints</a><a href="{{url_for('qr_complaint')}}">QR Complaint</a><a href="{{url_for('feedback')}}">Feedback</a>{% if session.get('role') in ['admin','staff'] %}<a href="{{url_for('export_csv')}}">Export CSV</a><a href="{{url_for('export_excel')}}">Excel Report</a><a href="{{url_for('download_backup')}}">Database Backup (JSON)</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a><a href="{{url_for('register')}}">Register</a>{% endif %}</div></nav>"""
 def page(title, body):
     return render_template_string("<!doctype html><title>"+title+"</title>"+STYLE+NAV+
         "<div class='wrap'>{% with msgs=get_flashed_messages() %}{% for m in msgs %}<div class='alert'>{{m}}</div>{% endfor %}{% endwith %}"+body+"</div>", categories=CATEGORIES, statuses=STATUSES)
@@ -538,6 +540,7 @@ def new_complaint():
                     flash("Verification failed: Roll Number aur Branch Code match nahi karte. Admin se record add karwayein.")
                     return redirect(url_for("new_complaint"))
                 branch=verified_student["branch_name"]
+                dupes=con.execute("""SELECT id,title,status FROM complaints WHERE roll_no=? AND category=? AND status NOT IN ('Resolved','Rejected') ORDER BY id DESC LIMIT 5""",(roll_no,category)).fetchall()
                 cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone,roll_no,gps_verified,branch,branch_code) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),latitude,longitude,photo,now,now,phone,roll_no,gps_verified,branch,branch_code))
                 cid=cur.fetchone()["id"]
                 con.execute("INSERT INTO complaint_timeline(complaint_id,status,note,created_at) VALUES(?,?,?,?)",(cid,"Submitted","शिकायत दर्ज की गई",now))
@@ -547,6 +550,8 @@ def new_complaint():
             try: send_notification("New CampusFix complaint #"+str(cid),title+"\n"+desc)
             except Exception: pass
             sms_sent=send_sms(phone,"CampusFix: Your complaint #"+str(cid)+" has been submitted. We will SMS you when its status changes.")
+            if dupes:
+                flash("ध्यान दें: इसी Roll Number और Category में पहले से शिकायतें हैं: "+", ".join("#"+str(x["id"]) for x in dupes)+". नई शिकायत फिर भी दर्ज कर दी गई है।")
             if sms_sent:
                 flash("Complaint submitted. SMS confirmation sent; future status updates will also be sent.")
             else:
@@ -577,8 +582,10 @@ def detail(cid):
             if status not in STATUSES: status="Submitted"
             repair=save_image(request.files.get("repair_photo"))
             note=request.form.get("staff_note","")
-            con.execute("UPDATE complaints SET status=?,staff_note=?,repair_photo=COALESCE(?,repair_photo),updated_at=? WHERE id=?",
-                        (status,note,repair,datetime.now().strftime("%Y-%m-%d %H:%M"),cid))
+            due_at=request.form.get("due_at","").strip() if session.get("role")=="admin" else c["due_at"]
+            if due_at and not re.fullmatch(r"\d{4}-\d{2}-\d{2}",due_at): due_at=c["due_at"]
+            con.execute("UPDATE complaints SET status=?,staff_note=?,repair_photo=COALESCE(?,repair_photo),due_at=?,updated_at=? WHERE id=?",
+                        (status,note,repair,due_at,datetime.now().strftime("%Y-%m-%d %H:%M"),cid))
             if status != c["status"] or note != (c["staff_note"] or ""):
                 con.execute("INSERT INTO complaint_timeline(complaint_id,status,note,created_at) VALUES(?,?,?,?)",(cid,status,note,datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
             if status != c["status"]:
@@ -591,8 +598,8 @@ def detail(cid):
     body="""<div class="card"><h2>Complaint #{{c.id}} — {{c.title}}</h2><p><b>Status:</b> <span class="pill">{{c.status}}</span> &nbsp; <b>Priority:</b> {{c.priority}}</p><p><b>Category:</b> {{c.category}}</p><p><b>Location:</b> {{c.location or 'Not provided'}}</p><p><b>Description:</b><br>{{c.description}}</p><p><b>Submitted by:</b> {{c.username}} | <b>Roll No.:</b> {{c.roll_no or 'Not provided'}} | <b>Branch:</b> {{c.branch or 'Not provided'}} | {{c.created_at}}</p><p><b>Campus GPS:</b> {{c.gps_verified or "Not verified"}}{% if c.latitude and c.longitude %} ({{c.latitude}}, {{c.longitude}}){% endif %}</p>
     {% if c.photo %}<p>Problem photo:<br><img class="preview" src="{{url_for('uploads',name=c.photo)}}"></p>{% endif %}
     {% if c.repair_photo %}<p>Repair photo:<br><img class="preview" src="{{url_for('uploads',name=c.repair_photo)}}"></p>{% endif %}
-    {% if c.staff_note %}<p><b>Staff note:</b> {{c.staff_note}}</p>{% endif %}<p class="muted">Last updated: {{c.updated_at}}</p></div>
-    {% if session.role in ['admin','staff'] %}<div class="card"><h2>Staff / Admin Update</h2><form method="post" enctype="multipart/form-data"><label>Status</label><select name="status">{% for s in statuses %}<option {% if s==c.status %}selected{% endif %}>{{s}}</option>{% endfor %}</select><label>Staff note</label><textarea name="staff_note">{{c.staff_note}}</textarea><label>After-repair photo</label><input type="file" name="repair_photo" accept="image/*"><button>Save Update</button></form></div>{% endif %}"""
+    {% if c.staff_note %}<p><b>Staff note:</b> {{c.staff_note}}</p>{% endif %}<p><b>Work deadline:</b> {{c.due_at or "Not set"}}</p><p class="muted">Last updated: {{c.updated_at}}</p></div>
+    {% if session.role in ['admin','staff'] %}<div class="card"><h2>Staff / Admin Update</h2><form method="post" enctype="multipart/form-data"><label>Status</label><select name="status">{% for s in statuses %}<option {% if s==c.status %}selected{% endif %}>{{s}}</option>{% endfor %}</select><label>Staff note</label><textarea name="staff_note">{{c.staff_note}}</textarea><label>After-repair photo</label><input type="file" name="repair_photo" accept="image/*">{% if session.role=='admin' %}<label>Work deadline (Admin only)</label><input type="date" name="due_at" value="{{c.due_at or ''}}">{% endif %}<button>Save Update</button></form></div>{% endif %}"""
     return render_template_string(STYLE+NAV+"<div class='wrap'>"+body+"</div>",c=c,statuses=STATUSES)
 
 @app.route("/uploads/<name>")
@@ -930,10 +937,30 @@ def advanced_admin_dashboard():
         total=con.execute("SELECT COUNT(*) n FROM complaints").fetchone()["n"]
         counts={st:con.execute("SELECT COUNT(*) n FROM complaints WHERE status=?",(st,)).fetchone()["n"] for st in STATUSES}
         categories=con.execute("SELECT category,COUNT(*) n FROM complaints GROUP BY category ORDER BY n DESC").fetchall()
+        overdue=con.execute("SELECT COUNT(*) n FROM complaints WHERE due_at IS NOT NULL AND due_at < ? AND status NOT IN ('Resolved','Rejected')",(datetime.now().strftime("%Y-%m-%d"),)).fetchone()["n"]
         feedback_rows=con.execute("SELECT f.rating,f.comments,f.created_at,u.username FROM student_feedback f JOIN users u ON u.id=f.user_id ORDER BY f.id DESC LIMIT 30").fetchall()
         average=con.execute("SELECT AVG(rating) n FROM student_feedback").fetchone()["n"]
-    body="""<div class="wrap"><div class="card"><h1>Advanced Admin Dashboard</h1><p>Complaint overview and student feedback.</p><div class="grid"><div class="card"><h2>{{total}}</h2>Total Complaints</div>{% for st,n in counts.items() %}<div class="card"><h2>{{n}}</h2>{{st}}</div>{% endfor %}<div class="card"><h2>{{'%.1f'|format(average or 0)}}</h2>Average Feedback / 5</div></div></div><div class="card"><h2>Category Analysis</h2>{% for x in categories %}<p><b>{{x.category or 'Other'}}</b> — {{x.n}}</p><div style="height:9px;background:#e7edf7;border-radius:8px;overflow:hidden"><div style="height:9px;width:{{(x.n*100/total) if total else 0}}%;background:#1769e8"></div></div>{% else %}<p>No complaints yet.</p>{% endfor %}</div><div class="card"><h2>Student Feedback</h2>{% for f in feedback_rows %}<p><b>{{f.username}}</b> — {{f.rating}}/5 · {{f.created_at}}<br>{{f.comments}}</p><hr>{% else %}<p>अभी feedback नहीं आया है।</p>{% endfor %}</div></div>"""
-    return render_template_string(STYLE+NAV+body,total=total,counts=counts,categories=categories,feedback_rows=feedback_rows,average=average)
+    body="""<div class="wrap"><div class="card"><h1>Advanced Admin Dashboard</h1><p>Complaint overview and student feedback.</p><div class="grid"><div class="card"><h2>{{total}}</h2>Total Complaints</div>{% for st,n in counts.items() %}<div class="card"><h2>{{n}}</h2>{{st}}</div>{% endfor %}<div class="card"><h2>{{'%.1f'|format(average or 0)}}</h2>Average Feedback / 5</div></div></div><div class="card"><h2>Smart Analytics</h2><p><b>{{overdue}}</b> overdue open complaints · Status-wise overview above.</p><h2>Category Analysis</h2>{% for x in categories %}<p><b>{{x.category or 'Other'}}</b> — {{x.n}}</p><div style="height:9px;background:#e7edf7;border-radius:8px;overflow:hidden"><div style="height:9px;width:{{(x.n*100/total) if total else 0}}%;background:#1769e8"></div></div>{% else %}<p>No complaints yet.</p>{% endfor %}</div><div class="card"><h2>Student Feedback</h2>{% for f in feedback_rows %}<p><b>{{f.username}}</b> — {{f.rating}}/5 · {{f.created_at}}<br>{{f.comments}}</p><hr>{% else %}<p>अभी feedback नहीं आया है।</p>{% endfor %}</div></div>"""
+    return render_template_string(STYLE+NAV+body,total=total,counts=counts,categories=categories,feedback_rows=feedback_rows,average=average,overdue=overdue)
+
+@app.route("/language/<lang>")
+def set_language(lang):
+    if lang not in ("hi","en"): lang="en"
+    session["lang"]=lang
+    return redirect(request.referrer or url_for("home"))
+
+@app.route("/admin/backup.json")
+@login_required
+def download_backup():
+    if session.get("role")!="admin": return "Admin only",403
+    tables=["complaints","student_records","complaint_timeline","student_feedback","notifications","college_notices","staff_locations"]
+    backup={"product":"CampusFix AI","created_at":datetime.now().isoformat(),"tables":{}}
+    with db() as con:
+        for table in tables:
+            rows=con.execute("SELECT * FROM "+table).fetchall()
+            backup["tables"][table]=[dict(row) for row in rows]
+    payload=json.dumps(backup,ensure_ascii=False,indent=2,default=str).encode("utf-8")
+    return Response(payload,mimetype="application/json",headers={"Content-Disposition":"attachment; filename=campusfix-backup.json"})
 
 @app.route("/export.xlsx")
 @login_required
