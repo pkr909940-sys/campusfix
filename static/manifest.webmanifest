@@ -2,6 +2,7 @@
   "name": "CampusFix AI - G.P. Purnea",
   "short_name": "CampusFix",
   "description": "G.P. Purnea campus complaint and support portal",
+  "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
