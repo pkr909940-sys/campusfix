@@ -177,6 +177,8 @@ def init_db():
             con.execute("ALTER TABLE complaints ADD COLUMN assigned_staff_id BIGINT" if DATABASE_URL else "ALTER TABLE complaints ADD COLUMN assigned_staff_id INTEGER")
         con.execute("""CREATE TABLE IF NOT EXISTS staff_locations(staff_id BIGINT PRIMARY KEY, latitude TEXT, longitude TEXT, sharing INTEGER DEFAULT 0, updated_at TEXT)""")
         con.execute("""CREATE TABLE IF NOT EXISTS notifications(id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_url TEXT NOT NULL, created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS notifications(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, target_url TEXT NOT NULL, created_at TEXT NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS complaint_timeline(id BIGSERIAL PRIMARY KEY, complaint_id BIGINT NOT NULL, status TEXT NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS complaint_timeline(id INTEGER PRIMARY KEY AUTOINCREMENT, complaint_id INTEGER NOT NULL, status TEXT NOT NULL, note TEXT DEFAULT '', created_at TEXT NOT NULL)""")
+        con.execute("""CREATE TABLE IF NOT EXISTS student_feedback(id BIGSERIAL PRIMARY KEY, user_id BIGINT NOT NULL, complaint_id BIGINT, rating INTEGER NOT NULL, comments TEXT DEFAULT '', created_at TEXT NOT NULL)""" if DATABASE_URL else """CREATE TABLE IF NOT EXISTS student_feedback(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, complaint_id INTEGER, rating INTEGER NOT NULL, comments TEXT DEFAULT '', created_at TEXT NOT NULL)""")
         admin_username=os.environ.get("ADMIN_USERNAME","admin").strip()
         admin_password=os.environ.get("ADMIN_PASSWORD","ChangeMe123!")
         admin_user=con.execute("SELECT id FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
@@ -328,7 +330,7 @@ body:has(.cf-dashboard){background:#edf3ff;color:#10224d}
 </style>
 """
 NAV = """<nav><div><b>CampusFix AI</b> <small style="color:#dbeafe">Report it • Prioritize it • Fix it</small></div>
-<div>{% if session.get('user_id') %}<a href="{{url_for('dashboard')}}">Dashboard</a>{% if session.get('role') == 'admin' %}<a href="{{url_for('admin_dashboard')}}">Admin Dashboard</a><a href="{{url_for('admin_staff_tracking')}}">Staff Location</a>{% elif session.get('role') == 'staff' %}<a href="{{url_for('staff_work_panel')}}">Staff Work Panel</a><a href="{{url_for('staff_location')}}">Share My Location</a>{% endif %}<a href="{{url_for('new_complaint')}}">New Complaint</a>{% if session.get('role') in ['admin','staff'] %}<a href="{{url_for('export_csv')}}">Export CSV</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a><a href="{{url_for('register')}}">Register</a>{% endif %}</div></nav>"""
+<div>{% if session.get('user_id') %}<a href="{{url_for('dashboard')}}">Dashboard</a>{% if session.get('role') == 'admin' %}<a href="{{url_for('admin_dashboard')}}">Admin Dashboard</a><a href="{{url_for('admin_staff_tracking')}}">Staff Location</a><a href="{{url_for('advanced_admin_dashboard')}}">Advanced Dashboard</a>{% elif session.get('role') == 'staff' %}<a href="{{url_for('staff_work_panel')}}">Staff Work Panel</a><a href="{{url_for('staff_location')}}">Share My Location</a>{% endif %}<a href="{{url_for('new_complaint')}}">New Complaint</a>{% if session.get('role') in ['admin','staff'] %}<a href="{{url_for('export_csv')}}">Export CSV</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a><a href="{{url_for('register')}}">Register</a>{% endif %}</div></nav>"""
 def page(title, body):
     return render_template_string("<!doctype html><title>"+title+"</title>"+STYLE+NAV+
         "<div class='wrap'>{% with msgs=get_flashed_messages() %}{% for m in msgs %}<div class='alert'>{{m}}</div>{% endfor %}{% endwith %}"+body+"</div>", categories=CATEGORIES, statuses=STATUSES)
@@ -523,6 +525,7 @@ def new_complaint():
                 cur=con.execute("""INSERT INTO complaints(user_id,title,description,category,priority,location,latitude,longitude,photo,created_at,updated_at,phone,roll_no,gps_verified)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id""",(session["user_id"],title,desc,category,priority,request.form.get("location",""),latitude,longitude,photo,now,now,phone,roll_no,gps_verified))
                 cid=cur.fetchone()["id"]
+                con.execute("INSERT INTO complaint_timeline(complaint_id,status,note,created_at) VALUES(?,?,?,?)",(cid,"Submitted","शिकायत दर्ज की गई",now))
                 admins=con.execute("SELECT id FROM users WHERE role='admin'").fetchall()
                 for admin in admins:
                     con.execute("INSERT INTO notifications(user_id,title,body,target_url,created_at) VALUES(?,?,?,?,?)", (admin["id"],"नई शिकायत #"+str(cid),title,"/admin/dashboard",datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
@@ -561,6 +564,8 @@ def detail(cid):
             note=request.form.get("staff_note","")
             con.execute("UPDATE complaints SET status=?,staff_note=?,repair_photo=COALESCE(?,repair_photo),updated_at=? WHERE id=?",
                         (status,note,repair,datetime.now().strftime("%Y-%m-%d %H:%M"),cid))
+            if status != c["status"] or note != (c["staff_note"] or ""):
+                con.execute("INSERT INTO complaint_timeline(complaint_id,status,note,created_at) VALUES(?,?,?,?)",(cid,status,note,datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
             if status != c["status"]:
                 con.execute("INSERT INTO notifications(user_id,title,body,target_url,created_at) VALUES(?,?,?,?,?)",
                     (c["user_id"],"शिकायत का स्टेटस बदला", "Complaint #"+str(cid)+" का नया स्टेटस: "+status, "/complaint/"+str(cid), datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
@@ -774,6 +779,83 @@ def get_staff_locations():
           FROM users u LEFT JOIN staff_locations l ON l.staff_id=u.id
           WHERE u.role='staff' ORDER BY u.username""").fetchall()
     return jsonify({"staff":[dict(r) for r in rows]})
+
+
+
+@app.route("/qr-complaint")
+def qr_complaint():
+    target=request.url_root.rstrip("/") + url_for("new_complaint")
+    qr="https://api.qrserver.com/v1/create-qr-code/?size=280x280&data="+urlparse.quote(target,safe="")
+    return render_template_string(STYLE+NAV+"<div class='wrap'><div class='card'><h1>QR Code Complaint</h1><p>QR scan करके सीधे complaint form खोलें।</p><img alt='Complaint form QR code' width='280' height='280' src='"+qr+"'><p><a class='btn' href='"+target+"'>Open Complaint Form</a></p><small>QR image external service से load होती है।</small></div></div>")
+
+@app.route("/complaint/<int:cid>/timeline")
+@login_required
+def complaint_timeline(cid):
+    with db() as con:
+        c=con.execute("SELECT id,user_id,title,assigned_staff_id FROM complaints WHERE id=?",(cid,)).fetchone()
+        if not c: return "Complaint not found",404
+        if session.get("role")=="student" and c["user_id"]!=session["user_id"]: return "Forbidden",403
+        if session.get("role")=="staff" and c["assigned_staff_id"]!=session["user_id"]: return "Forbidden",403
+        events=con.execute("SELECT status,note,created_at FROM complaint_timeline WHERE complaint_id=? ORDER BY id",(cid,)).fetchall()
+    body="<div class='card'><h1>Complaint #{{c.id}} Timeline</h1><h3>{{c.title}}</h3>{% for e in events %}<div style='border-left:4px solid #1769e8;padding:10px 16px;margin:12px 0;background:#f4f7fc;border-radius:8px'><b>{{e.status}}</b><p>{{e.note or 'Status updated'}}</p><small>{{e.created_at}}</small></div>{% else %}<p>Timeline अभी उपलब्ध नहीं है।</p>{% endfor %}</div>"
+    return render_template_string(STYLE+NAV+"<div class='wrap'>"+body+"</div>",c=c,events=events)
+
+@app.route("/feedback", methods=["GET","POST"])
+@login_required
+def feedback():
+    if request.method=="POST":
+        raw=request.form.get("complaint_id","").strip()
+        cid=int(raw) if raw.isdigit() else None
+        rating=request.form.get("rating",type=int)
+        comments=request.form.get("comments","").strip()
+        with db() as con:
+            if cid:
+                owned=con.execute("SELECT id,user_id FROM complaints WHERE id=?",(cid,)).fetchone()
+                if not owned or (session.get("role")=="student" and owned["user_id"]!=session["user_id"]): return "Forbidden",403
+            if rating not in (1,2,3,4,5):
+                flash("कृपया 1 से 5 के बीच rating चुनें।")
+            else:
+                con.execute("INSERT INTO student_feedback(user_id,complaint_id,rating,comments,created_at) VALUES(?,?,?,?,?)",(session["user_id"],cid,rating,comments,datetime.now().strftime("%Y-%m-%d %H:%M:%S")))
+                flash("Feedback submit हो गया।")
+                return redirect(url_for("dashboard"))
+    return page("Student Feedback","""<div class="card"><h2>Student Feedback</h2><form method="post"><label>Complaint ID (optional)</label><input name="complaint_id" type="number" min="1" value="{{request.args.get('cid','')}}"><label>Rating</label><select name="rating" required><option value="">Select rating</option>{% for n in range(1,6) %}<option value="{{n}}">{{n}} / 5</option>{% endfor %}</select><label>Comments</label><textarea name="comments" rows="4" maxlength="1000"></textarea><button>Submit Feedback</button></form></div>""")
+
+@app.route("/admin/advanced")
+@login_required
+def advanced_admin_dashboard():
+    if session.get("role")!="admin": return "Admin only",403
+    with db() as con:
+        total=con.execute("SELECT COUNT(*) n FROM complaints").fetchone()["n"]
+        counts={st:con.execute("SELECT COUNT(*) n FROM complaints WHERE status=?",(st,)).fetchone()["n"] for st in STATUSES}
+        categories=con.execute("SELECT category,COUNT(*) n FROM complaints GROUP BY category ORDER BY n DESC").fetchall()
+        feedback_rows=con.execute("SELECT f.rating,f.comments,f.created_at,u.username FROM student_feedback f JOIN users u ON u.id=f.user_id ORDER BY f.id DESC LIMIT 30").fetchall()
+        average=con.execute("SELECT AVG(rating) n FROM student_feedback").fetchone()["n"]
+    body="""<div class="wrap"><div class="card"><h1>Advanced Admin Dashboard</h1><p>Complaint overview and student feedback.</p><div class="grid"><div class="card"><h2>{{total}}</h2>Total Complaints</div>{% for st,n in counts.items() %}<div class="card"><h2>{{n}}</h2>{{st}}</div>{% endfor %}<div class="card"><h2>{{'%.1f'|format(average or 0)}}</h2>Average Feedback / 5</div></div></div><div class="card"><h2>Category Analysis</h2>{% for x in categories %}<p><b>{{x.category or 'Other'}}</b> — {{x.n}}</p><div style="height:9px;background:#e7edf7;border-radius:8px;overflow:hidden"><div style="height:9px;width:{{(x.n*100/total) if total else 0}}%;background:#1769e8"></div></div>{% else %}<p>No complaints yet.</p>{% endfor %}</div><div class="card"><h2>Student Feedback</h2>{% for f in feedback_rows %}<p><b>{{f.username}}</b> — {{f.rating}}/5 · {{f.created_at}}<br>{{f.comments}}</p><hr>{% else %}<p>अभी feedback नहीं आया है।</p>{% endfor %}</div></div>"""
+    return render_template_string(STYLE+NAV+body,total=total,counts=counts,categories=categories,feedback_rows=feedback_rows,average=average)
+
+@app.route("/export.xlsx")
+@login_required
+def export_excel():
+    if session.get("role")!="admin": return "Admin only",403
+    from openpyxl import Workbook
+    from openpyxl.styles import Font, PatternFill
+    with db() as con:
+        rows=con.execute("SELECT id,title,description,category,priority,location,roll_no,status,created_at,updated_at FROM complaints ORDER BY id DESC").fetchall()
+        feedback_rows=con.execute("SELECT complaint_id,rating,comments,created_at FROM student_feedback ORDER BY id DESC").fetchall()
+    wb=Workbook(); ws=wb.active; ws.title="Complaints"
+    ws.append(["ID","Title","Description","Category","Priority","Location","Roll No","Status","Created","Updated"])
+    for cell in ws[1]:
+        cell.font=Font(bold=True,color="FFFFFF"); cell.fill=PatternFill("solid",fgColor="123D83")
+    for row in rows: ws.append([row[k] for k in ["id","title","description","category","priority","location","roll_no","status","created_at","updated_at"]])
+    ws2=wb.create_sheet("Feedback"); ws2.append(["Complaint ID","Rating","Comments","Created"])
+    for row in feedback_rows: ws2.append([row[k] for k in ["complaint_id","rating","comments","created_at"]])
+    for sheet in wb.worksheets:
+        sheet.freeze_panes="A2"; sheet.auto_filter.ref=sheet.dimensions
+        for col in sheet.columns:
+            letter=col[0].column_letter
+            sheet.column_dimensions[letter].width=min(42,max(14,max(len(str(c.value or "")) for c in col)+2))
+    output=io.BytesIO(); wb.save(output); output.seek(0)
+    return Response(output.getvalue(),mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",headers={"Content-Disposition":"attachment; filename=campusfix_report.xlsx"})
 
 
 if __name__ == "__main__":
