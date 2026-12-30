@@ -328,7 +328,7 @@ body:has(.cf-dashboard){background:#edf3ff;color:#10224d}
 </style>
 """
 NAV = """<nav><div><b>CampusFix AI</b> <small style="color:#dbeafe">Report it • Prioritize it • Fix it</small></div>
-<div>{% if session.get('user_id') %}<a href="{{url_for('dashboard')}}">Dashboard</a>{% if session.get('role') == 'admin' %}<a href="{{url_for('admin_dashboard')}}">Admin Dashboard</a><a href="{{url_for('admin_staff_tracking')}}">Staff Location</a>{% elif session.get('role') == 'staff' %}<a href="{{url_for('staff_location')}}">Share My Location</a>{% endif %}<a href="{{url_for('new_complaint')}}">New Complaint</a>{% if session.get('role') in ['admin','staff'] %}<a href="{{url_for('export_csv')}}">Export CSV</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a><a href="{{url_for('register')}}">Register</a>{% endif %}</div></nav>"""
+<div>{% if session.get('user_id') %}<a href="{{url_for('dashboard')}}">Dashboard</a>{% if session.get('role') == 'admin' %}<a href="{{url_for('admin_dashboard')}}">Admin Dashboard</a><a href="{{url_for('admin_staff_tracking')}}">Staff Location</a>{% elif session.get('role') == 'staff' %}<a href="{{url_for('staff_work_panel')}}">Staff Work Panel</a><a href="{{url_for('staff_location')}}">Share My Location</a>{% endif %}<a href="{{url_for('new_complaint')}}">New Complaint</a>{% if session.get('role') in ['admin','staff'] %}<a href="{{url_for('export_csv')}}">Export CSV</a>{% endif %}<a href="{{url_for('logout')}}">Logout</a>{% else %}<a href="{{url_for('login')}}">Login</a><a href="{{url_for('register')}}">Register</a>{% endif %}</div></nav>"""
 def page(title, body):
     return render_template_string("<!doctype html><title>"+title+"</title>"+STYLE+NAV+
         "<div class='wrap'>{% with msgs=get_flashed_messages() %}{% for m in msgs %}<div class='alert'>{{m}}</div>{% endfor %}{% endwith %}"+body+"</div>", categories=CATEGORIES, statuses=STATUSES)
@@ -621,6 +621,64 @@ def create_staff():
             flash("Staff account created.")
         except sqlite3.IntegrityError: flash("Username already exists.")
     return page("Create Staff", """<div class="card"><h2>Create Staff Login</h2><form method="post"><label>Username</label><input name="username" required><label>Password</label><input name="password" type="password" minlength="8" required><button>Create staff</button></form></div>""")
+
+
+@app.route("/staff/work-panel")
+@login_required
+def staff_work_panel():
+    if session.get("role") != "staff":
+        return "Staff account required.", 403
+    selected_status = request.args.get("status", "All")
+    if selected_status not in ["All"] + STATUSES:
+        selected_status = "All"
+    with db() as con:
+        counts = {st: con.execute(
+            "SELECT COUNT(*) n FROM complaints WHERE assigned_staff_id=? AND status=?",
+            (session["user_id"], st)).fetchone()["n"] for st in STATUSES}
+        total = con.execute(
+            "SELECT COUNT(*) n FROM complaints WHERE assigned_staff_id=?",
+            (session["user_id"],)).fetchone()["n"]
+        if selected_status == "All":
+            rows = con.execute("""SELECT c.*,u.username FROM complaints c
+                JOIN users u ON u.id=c.user_id
+                WHERE c.assigned_staff_id=? ORDER BY
+                CASE c.priority WHEN 'High' THEN 1 WHEN 'Medium' THEN 2 ELSE 3 END,
+                c.id DESC""", (session["user_id"],)).fetchall()
+        else:
+            rows = con.execute("""SELECT c.*,u.username FROM complaints c
+                JOIN users u ON u.id=c.user_id
+                WHERE c.assigned_staff_id=? AND c.status=? ORDER BY c.id DESC""",
+                (session["user_id"], selected_status)).fetchall()
+    body = """<div class="card">
+      <h1>🧰 Staff Work Panel</h1>
+      <p class="muted">आपको Admin द्वारा दी गई शिकायतें यहाँ दिखाई देंगी। काम की जानकारी अपडेट करने के लिए किसी शिकायत को खोलें।</p>
+      <div class="grid">
+        <div class="card"><h2>{{total}}</h2><span class="muted">कुल असाइन काम</span></div>
+        <div class="card"><h2>{{counts.get('Submitted',0)}}</h2><span class="muted">नए काम</span></div>
+        <div class="card"><h2>{{counts.get('In Progress',0)}}</h2><span class="muted">काम जारी</span></div>
+        <div class="card"><h2>{{counts.get('Resolved',0)}}</h2><span class="muted">पूरे हुए</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>मेरे असाइन किए गए काम</h2>
+      <form method="get" class="actions" style="align-items:center;margin-bottom:14px">
+        <label for="status">काम की स्थिति:</label>
+        <select id="status" name="status" style="max-width:220px;margin:0">
+          {% for st in ['All']+statuses %}<option value="{{st}}" {% if st==selected_status %}selected{% endif %}>{{st}}</option>{% endfor %}
+        </select>
+        <button type="submit">Filter</button>
+        <a class="btn" href="{{url_for('staff_work_panel')}}">सभी काम</a>
+      </form>
+      {% if rows %}
+      <div style="overflow-x:auto"><table style="min-width:760px">
+        <thead><tr><th>ID</th><th>शिकायत</th><th>छात्र</th><th>स्थान</th><th>Priority</th><th>Status</th><th>Updated</th><th>Action</th></tr></thead>
+        <tbody>{% for c in rows %}
+        <tr><td>#{{c.id}}</td><td>{{c.title}}</td><td>{{c.username}}<br><small>{{c.roll_no or 'Roll no. नहीं'}}</small></td><td>{{c.location or '—'}}</td><td>{{c.priority}}</td><td><span class="pill">{{c.status}}</span></td><td>{{c.updated_at or c.created_at}}</td><td><a class="btn" href="{{url_for('detail',cid=c.id)}}">काम खोलें / Update</a></td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+      {% else %}<p>इस स्थिति में कोई असाइन किया गया काम नहीं है। Admin से शिकायत असाइन करवाएँ।</p>{% endif %}
+    </div>"""
+    return page("Staff Work Panel", body).replace("<div class='wrap'>", "<div class='wrap'>", 1)
 
 
 @app.route("/staff/location")
